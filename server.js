@@ -53,14 +53,46 @@ function pairApi(req,res,p){
  return pairJson(res,404,{error:'No encontrado'});
  }catch(e){return pairJson(res,400,{error:'Solicitud inválida'});}});req.on('error',()=>{if(!res.headersSent)pairJson(res,400,{error:'Solicitud inválida'});});
 }
+const arrivals=new Map();
+const arrivalPage='<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Vision · Llegada</title><style>body{background:#101114;color:#eee;font:16px system-ui;margin:0}main{max-width:380px;margin:12vh auto;padding:24px}button{width:100%;padding:16px;border:0;border-radius:12px;background:#c8f76a;color:#101114;font:600 16px system-ui}p{line-height:1.6;color:#aaa}</style><main><h1>Vision</h1><h2>Registrar mi llegada</h2><p>Al confirmar, enviarás un aviso voluntario al controlador que te compartió este enlace. No se activa tu cámara, ubicación ni seguimiento.</p><button id="send">Confirmar llegada</button><p id="status" role="status"></p></main><script>const token=location.hash.slice(1);const b=document.getElementById("send"),s=document.getElementById("status");b.onclick=async()=>{if(!/^[a-f0-9]{64}$/.test(token)){s.textContent="Enlace inválido";return;}b.disabled=true;try{const r=await fetch("/v1/arrival/submit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token})});if(!r.ok)throw Error();s.textContent="Llegada enviada";}catch(e){s.textContent="Enlace revocado, monitor desconectado o error de conexión. Inténtalo más tarde.";b.disabled=false;}};</script></html>';
+function arrivalApi(req,res,p){
+ if(req.method!=='POST')return pairJson(res,405,{error:'Método no permitido'});
+ const declared=Number(req.headers['content-length']);if(!Number.isInteger(declared)||declared<2||declared>8192)return pairJson(res,413,{error:'Solicitud inválida'});
+ let length=0,parts=[];req.on('data',c=>{length+=c.length;if(length>8192)req.destroy();else parts.push(c);});req.on('end',()=>{try{const b=JSON.parse(Buffer.concat(parts).toString('utf8')),now=Date.now();
+ for(const [id,a] of arrivals)if(a.expires<now)arrivals.delete(id);
+ if(p==='/v1/arrival/sync'){
+ const auth=(req.headers.authorization||'').replace(/^Bearer /,''),r=rooms.get(b.room);
+ if(!valid(auth,64)||!r||!eq(hash(auth),r.reader)||now-r.t>30000)return pairJson(res,403,{error:'Cámara no disponible'});
+ if(!Array.isArray(b.tokens)||b.tokens.length>50||!b.tokens.every(x=>valid(x,64)))return pairJson(res,400,{error:'Perfiles inválidos'});
+ const prev=arrivals.get(b.room)||{tokens:new Set(),events:[],last:new Map(),expires:0};
+ prev.tokens=new Set(b.tokens);prev.expires=now+20000;
+ const ack=new Set(Array.isArray(b.ack)?b.ack.filter(x=>valid(x,32)):[]);
+ prev.events=prev.events.filter(x=>now-x.time<60000&&!ack.has(x.id)&&prev.tokens.has(x.token));
+ for(const k of prev.last.keys())if(!prev.tokens.has(k))prev.last.delete(k);
+ arrivals.set(b.room,prev);return pairJson(res,200,{events:prev.events});
+ }
+ if(p==='/v1/arrival/submit'){
+ if(!valid(b.token,64))return pairJson(res,403,{error:'Enlace inválido'});
+ const h=hash(b.token);
+ for(const a of arrivals.values())if(a.tokens.has(h)){
+ if(now-(a.last.get(h)||0)<15000)return pairJson(res,200,{ok:true});
+ if(a.events.length>=50)return pairJson(res,429,{error:'Demasiadas llegadas'});
+ a.last.set(h,now);a.events.push({id:crypto.randomBytes(16).toString('hex'),token:h,time:now});return pairJson(res,200,{ok:true});
+ }return pairJson(res,403,{error:'Enlace no disponible'});
+ }
+ return pairJson(res,404,{error:'No encontrado'});
+ }catch(e){return pairJson(res,400,{error:'Solicitud inválida'});}});req.on('error',()=>{if(!res.headersSent)pairJson(res,400,{error:'Solicitud inválida'});});
+}
 const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://localhost');const p=url.pathname;
+ if(req.method==='GET'&&p==='/arrival')return send(res,200,arrivalPage,{'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"});
+ if(p.startsWith('/v1/arrival/'))return arrivalApi(req,res,p);
  if(p.startsWith('/v1/pair/'))return pairApi(req,res,p);
- if(req.method==='GET'&&(p==='/'||p==='/Vision.apk'||p==='/Vision-0.7.apk'||p==='/Vision.zip'||p==='/SHA256SUMS.txt')){
+ if(req.method==='GET'&&(p==='/'||p==='/Vision.apk'||p==='/Vision-0.8.apk'||p==='/Vision.zip'||p==='/SHA256SUMS.txt')){
  const file=p==='/'?'index.html':p.slice(1);const full=path.join(__dirname,'output',file);
  fs.stat(full,(e,s)=>{if(e)return send(res,404,'Not found');res.writeHead(200,{'Content-Type':file.endsWith('.apk')?'application/vnd.android.package-archive':file.endsWith('.zip')?'application/zip':file.endsWith('.html')?'text/html; charset=utf-8':'text/plain','Content-Length':s.size,'Cache-Control':'no-store',...((file.endsWith('.apk')||file.endsWith('.zip'))?{'Content-Disposition':'attachment; filename="'+file+'"'}:{})});fs.createReadStream(full).pipe(res);});return;
  }
- if(req.method==='GET'&&p==='/health')return send(res,200,JSON.stringify({ok:true,version:'0.7'}),{'Content-Type':'application/json'});
+ if(req.method==='GET'&&p==='/health')return send(res,200,JSON.stringify({ok:true,version:'0.8'}),{'Content-Type':'application/json'});
  const streamMatch=/^\/v1\/room\/([a-f0-9]{32})\/stream$/.exec(p);
  if(req.method==='GET'&&streamMatch){const id=streamMatch[1],auth=(req.headers.authorization||'').replace(/^Bearer /,'');const r=rooms.get(id);if(!valid(auth,64)||!r||!eq(hash(auth),r.reader))return send(res,404);let list=streams.get(id);if(!list){list=new Set();streams.set(id,list);}if(list.size>=1)return send(res,429);res.writeHead(200,{'Content-Type':'application/octet-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();const v={res,reader:r.reader,mode:req.headers['x-vision-mode']==='monitor'?'monitor':'live'};list.add(v);res.on('close',()=>{list.delete(v);if(!list.size)streams.delete(id);});if(r.frame&&Date.now()-r.t<15000){const h=Buffer.alloc(4);h.writeUInt32BE(r.frame.length);res.write(Buffer.concat([h,r.frame]));}return;}
  const match=/^\/v1\/room\/([a-f0-9]{32})\/frame$/.exec(p);if(!match)return send(res,404);
@@ -74,7 +106,7 @@ const server=http.createServer((req,res)=>{
   const declared=Number(req.headers['content-length']);if(!Number.isInteger(declared)||declared<30||declared>MAX_BODY)return send(res,413);
   let size=0;const chunks=[];req.on('data',c=>{size+=c.length;if(size>MAX_BODY){req.destroy();return;}chunks.push(c);});req.on('end',()=>{if(size!==declared)return send(res,400);let current=rooms.get(id);if(current&&!eq(current.reader,reader))return send(res,403);if(!current&&rooms.size>=MAX)return send(res,503);rooms.set(id,{reader,frame:Buffer.concat(chunks),t:Date.now(),seq:crypto.randomBytes(8).toString('hex')});push(id,rooms.get(id));const viewers=streams.get(id);const rate=viewers&&viewers.size?[...viewers].some(x=>x.mode==='live')?13:3:1;send(res,204,'',{'X-Vision-Rate':String(rate)});});req.on('error',()=>{if(!res.headersSent)send(res,400);});return;
  }
- if(req.method==='DELETE'){if(!eq(hash(auth).slice(0,32),id))return send(res,403);rooms.delete(id);endStreams(id);return send(res,204)}
+ if(req.method==='DELETE'){if(!eq(hash(auth).slice(0,32),id))return send(res,403);rooms.delete(id);arrivals.delete(id);endStreams(id);return send(res,204)}
  if(req.method==='GET'){
   if(!room||!eq(hash(auth),room.reader))return send(res,404);
   if(!room.frame||Date.now()-room.t>15000)return send(res,204);

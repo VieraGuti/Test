@@ -29,4 +29,14 @@ await client.cancel();await new Promise(r=>setTimeout(r,200));
 stream=await fetch(url+'/stream',{headers:{Authorization:'Bearer '+reader,'X-Vision-Mode':'live'}});assert.equal(stream.status,200);
 await new Promise(r=>setTimeout(r,100));const live=await upload();assert.equal(live.status,204);assert.equal(live.headers.get('x-vision-rate'),'13');await stream.body.cancel();
 console.log('Stream integration: authorization, 1/3/13 FPS feedback, single viewer, frame delivery OK');
+const guest=secret(),guestHash=hash(guest);async function arrival(action,body,auth){const payload=JSON.stringify(body);const r=await fetch(base+'/v1/arrival/'+action,{method:'POST',headers:{'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(payload)),...(auth?{Authorization:'Bearer '+auth}:{})},body:payload});return {status:r.status,...await r.json()};}
+assert.equal((await arrival('submit',{token:guest})).status,403);
+assert.equal((await arrival('sync',{room:id,tokens:[guestHash],ack:[]},secret())).status,403);
+assert.equal((await arrival('sync',{room:id,tokens:[guestHash],ack:[]},reader)).status,200);
+assert.equal((await arrival('submit',{token:guest})).status,200);
+assert.equal((await arrival('submit',{token:guest})).status,200);
+const ev=await arrival('sync',{room:id,tokens:[guestHash],ack:[]},reader);assert.equal(ev.events.length,1);assert.equal(ev.events[0].token,guestHash);
+assert.equal((await arrival('sync',{room:id,tokens:[],ack:[ev.events[0].id]},reader)).events.length,0);
+assert.equal((await arrival('submit',{token:guest})).status,403);
+console.log('Arrival links: authorized setup, explicit check-in, deduplication, revocation OK');
 }catch(e){console.error(e);process.exitCode=1;}finally{proc.kill();}})();

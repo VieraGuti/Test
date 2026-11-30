@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
  namespace 'com.vieraguti.vision'
  compileSdk 35
- defaultConfig { applicationId 'com.vieraguti.vision'; minSdk 26; targetSdk 34; versionCode 7; versionName '0.7' }
+ defaultConfig { applicationId 'com.vieraguti.vision'; minSdk 26; targetSdk 34; versionCode 8; versionName '0.8' }
 }
 
 dependencies { implementation 'com.google.mlkit:face-detection:16.1.7' }
