@@ -20,12 +20,13 @@ curl -fsSL --retry 3 'https://services.gradle.org/distributions/gradle-8.9-bin.z
 unzip -qo "$ROOT/gradle.zip" -d "$ROOT"
 "$ROOT/gradle-8.9/bin/gradle" --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1024m :app:assembleDebug
 cp app/build/outputs/apk/debug/*.apk output/Vision.apk
-cp output/Vision.apk output/Vision-0.5.apk
-"$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging output/Vision-0.5.apk > "$ROOT/apk-badging.txt"
+cp output/Vision.apk output/Vision-0.6.apk
+"$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging output/Vision-0.6.apk > "$ROOT/apk-badging.txt"
 head -n 1 "$ROOT/apk-badging.txt"
 "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose output/Vision.apk
-(cd output && sha256sum Vision-0.5.apk > SHA256SUMS.txt && zip -q Vision.zip Vision-0.5.apk SHA256SUMS.txt)
+(cd output && sha256sum Vision-0.6.apk > SHA256SUMS.txt && zip -q Vision.zip Vision-0.6.apk SHA256SUMS.txt)
 node --check server.js
+node pairing-test.js
 cat > output/index.html <<'EOF'
-<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Vision</title><style>body{margin:0;background:#101114;color:#eee;font:16px system-ui}main{max-width:400px;margin:12vh auto;padding:24px}h1{font-size:38px;letter-spacing:-2px}a{display:block;color:#111;background:#c8f76a;padding:16px;text-decoration:none;text-align:center;border-radius:12px;font-weight:600;margin:12px 0}.secondary{background:#24262c;color:#eee}small{color:#999}</style><main><h1>Vision</h1><a href="/Vision-0.5.apk" download>Descargar para Android</a><a class="secondary" href="/Vision.zip" download>Archivo ZIP</a><small>Versión 0.5 · <a class="secondary" href="/SHA256SUMS.txt">SHA-256</a></small></main></html>
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Vision</title><style>body{margin:0;background:#101114;color:#eee;font:16px system-ui}main{max-width:400px;margin:12vh auto;padding:24px}h1{font-size:38px;letter-spacing:-2px}a{display:block;color:#111;background:#c8f76a;padding:16px;text-decoration:none;text-align:center;border-radius:12px;font-weight:600;margin:12px 0}.secondary{background:#24262c;color:#eee}small{color:#999}</style><main><h1>Vision</h1><a href="/Vision-0.6.apk" download>Descargar para Android</a><a class="secondary" href="/Vision.zip" download>Archivo ZIP</a><small>Versión 0.6 · <a class="secondary" href="/SHA256SUMS.txt">SHA-256</a></small></main></html>
 EOF
