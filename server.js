@@ -12,11 +12,11 @@ function clean(){const now=Date.now();for(const [id,r] of rooms){if(now-r.t>8640
 setInterval(clean,15000).unref();
 const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://localhost');const p=url.pathname;
- if(req.method==='GET'&&(p==='/'||p==='/Vision.apk'||p==='/Vision-0.4.apk'||p==='/Vision.zip'||p==='/SHA256SUMS.txt')){
+ if(req.method==='GET'&&(p==='/'||p==='/Vision.apk'||p==='/Vision-0.5.apk'||p==='/Vision.zip'||p==='/SHA256SUMS.txt')){
  const file=p==='/'?'index.html':p.slice(1);const full=path.join(__dirname,'output',file);
  fs.stat(full,(e,s)=>{if(e)return send(res,404,'Not found');res.writeHead(200,{'Content-Type':file.endsWith('.apk')?'application/vnd.android.package-archive':file.endsWith('.zip')?'application/zip':file.endsWith('.html')?'text/html; charset=utf-8':'text/plain','Content-Length':s.size,'Cache-Control':'no-store',...((file.endsWith('.apk')||file.endsWith('.zip'))?{'Content-Disposition':'attachment; filename="'+file+'"'}:{})});fs.createReadStream(full).pipe(res);});return;
  }
- if(req.method==='GET'&&p==='/health')return send(res,200,JSON.stringify({ok:true,version:'0.4'}),{'Content-Type':'application/json'});
+ if(req.method==='GET'&&p==='/health')return send(res,200,JSON.stringify({ok:true,version:'0.5'}),{'Content-Type':'application/json'});
  const streamMatch=/^\/v1\/room\/([a-f0-9]{32})\/stream$/.exec(p);
  if(req.method==='GET'&&streamMatch){const id=streamMatch[1],auth=(req.headers.authorization||'').replace(/^Bearer /,'');const r=rooms.get(id);if(!valid(auth,64)||!r||!eq(hash(auth),r.reader))return send(res,404);let list=streams.get(id);if(!list){list=new Set();streams.set(id,list);}if(list.size>=3)return send(res,429);res.writeHead(200,{'Content-Type':'application/octet-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();const v={res,reader:r.reader};list.add(v);res.on('close',()=>{list.delete(v);if(!list.size)streams.delete(id);});if(r.frame&&Date.now()-r.t<15000){const h=Buffer.alloc(4);h.writeUInt32BE(r.frame.length);res.write(Buffer.concat([h,r.frame]));}return;}
  const match=/^\/v1\/room\/([a-f0-9]{32})\/frame$/.exec(p);if(!match)return send(res,404);
