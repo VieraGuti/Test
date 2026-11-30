@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-ROOT="$PWD/.android-tools"
+ROOT="$(mktemp -d)"
 mkdir -p "$ROOT" output
 export ANDROID_HOME="$ROOT/sdk"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
@@ -25,7 +25,7 @@ unzip -q -o "$ROOT/gradle.zip" -d "$ROOT"
 cp app/build/outputs/apk/wipeside/debug/*.apk output/WIPESIDE.apk
 cp app/build/outputs/apk/zentral/debug/*.apk output/ZentralCenter.apk
 for apk in output/*.apk; do "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"; done
-(cd output && sha256sum *.apk > SHA256SUMS.txt)
+(cd output && sha256sum *.apk > SHA256SUMS.txt && zip -q Android-APKs.zip WIPESIDE.apk ZentralCenter.apk SHA256SUMS.txt)
 cat > output/index.html <<'EOF'
-<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Android APKs</title><body style="font:18px system-ui;background:#17171b;color:white;padding:2rem"><h1>Aplicaciones Android beta</h1><p>Prototipos WebView firmados en modo debug.</p><p><a style="color:#ff7373" href="WIPESIDE.apk" download>WIPESIDE.apk</a></p><p><a style="color:#ff7373" href="ZentralCenter.apk" download>ZentralCenter.apk</a></p><p><a style="color:white" href="SHA256SUMS.txt">SHA256</a></p></body></html>
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Android APKs</title><body style="font:18px system-ui;background:#17171b;color:white;padding:2rem"><h1>Aplicaciones Android beta</h1><p>Prototipos WebView firmados en modo debug.</p><p><a style="color:#ff7373" href="WIPESIDE.apk" download>WIPESIDE.apk</a></p><p><a style="color:#ff7373" href="ZentralCenter.apk" download>ZentralCenter.apk</a></p><p><a style="color:#ff7373" href="Android-APKs.zip" download>Descargar las dos apps en ZIP</a></p><p><a style="color:white" href="SHA256SUMS.txt">SHA256</a></p></body></html>
 EOF
