@@ -9,9 +9,9 @@ function clean(){const now=Date.now();for(const [id,r] of rooms){if(now-r.t>8640
 setInterval(clean,15000).unref();
 const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://localhost');const p=url.pathname;
- if(req.method==='GET'&&(p==='/'||p==='/Vision.apk'||p==='/SHA256SUMS.txt')){
+ if(req.method==='GET'&&(p==='/'||p==='/Vision.apk'||p==='/Vision.zip'||p==='/SHA256SUMS.txt')){
  const file=p==='/'?'index.html':p.slice(1);const full=path.join(__dirname,'output',file);
- fs.stat(full,(e,s)=>{if(e)return send(res,404,'Not found');res.writeHead(200,{'Content-Type':file.endsWith('.apk')?'application/vnd.android.package-archive':file.endsWith('.html')?'text/html; charset=utf-8':'text/plain','Content-Length':s.size,'Cache-Control':'no-store',...(file.endsWith('.apk')?{'Content-Disposition':'attachment; filename="Vision.apk"'}:{})});fs.createReadStream(full).pipe(res);});return;
+ fs.stat(full,(e,s)=>{if(e)return send(res,404,'Not found');res.writeHead(200,{'Content-Type':file.endsWith('.apk')?'application/vnd.android.package-archive':file.endsWith('.zip')?'application/zip':file.endsWith('.html')?'text/html; charset=utf-8':'text/plain','Content-Length':s.size,'Cache-Control':'no-store',...((file.endsWith('.apk')||file.endsWith('.zip'))?{'Content-Disposition':'attachment; filename="'+file+'"'}:{})});fs.createReadStream(full).pipe(res);});return;
  }
  if(req.method==='GET'&&p==='/health')return send(res,200,JSON.stringify({ok:true,version:'0.1'}),{'Content-Type':'application/json'});
  const match=/^\/v1\/room\/([a-f0-9]{32})\/frame$/.exec(p);if(!match)return send(res,404);
