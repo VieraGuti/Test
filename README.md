@@ -1,1 +1,2 @@
-# Test si es test por
+# VIERA VISION AI 0.1
+Native Android camera/controller prototype. Camera explicitly starts a visible foreground service. HTTPS relay holds one end-to-end AES-GCM encrypted frame per room in RAM (expires after 30 seconds; inactive rooms after 24 hours). Pairing code is a secret, share only with intended viewers. No audio, face recognition, recording or cloud image archives. Motion and voluntary named check-in alerts are delivered by the controller's explicitly enabled foreground monitoring service; not push. Internet required in both modes. Low frame-rate JPEG preview, not WebRTC. Debug APK for testing. Use only in private spaces with consent and never hidden surveillance. Render free tier can sleep/restart; bandwidth limits apply.
