@@ -17,4 +17,16 @@ assert.equal((await post('approve',{id:hash(token),cipher},w)).status,200);
 assert.equal((await post('result',{token:intruder})).state,'rejected');const result=await post('result',{token});assert.equal(result.state,'approved');assert.equal(crypto.privateDecrypt({key:keys.privateKey,oaepHash:'sha256',padding:crypto.constants.RSA_PKCS1_OAEP_PADDING},Buffer.from(result.cipher,'base64')).toString(),value);
 assert.equal((await post('request',{alias:'VIERAGUTI',token:secret(),publicKey})).status,403);
 console.log('Pairing integration: approval, rejection, one-time window, encrypted delivery OK');
+const writer=secret(),reader=secret(),id=hash(writer).slice(0,32),url=base+'/v1/room/'+id,frame=crypto.randomBytes(128);
+async function upload(){return fetch(url+'/frame',{method:'POST',headers:{Authorization:'Bearer '+writer,'X-Reader-Hash':hash(reader),'Content-Type':'application/octet-stream'},body:frame});}
+let first=await upload();assert.equal(first.status,204);assert.equal(first.headers.get('x-vision-rate'),'1');
+const invalid=await fetch(url+'/stream',{headers:{Authorization:'Bearer '+secret()}});assert.equal(invalid.status,404);
+let stream=await fetch(url+'/stream',{headers:{Authorization:'Bearer '+reader,'X-Vision-Mode':'monitor'}});assert.equal(stream.status,200);
+const client=stream.body.getReader();const packet=await client.read();assert.equal(Buffer.from(packet.value).readUInt32BE(0),frame.length);assert.equal(Buffer.from(packet.value).subarray(4).compare(frame),0);
+await new Promise(r=>setTimeout(r,100));const monitor=await upload();assert.equal(monitor.status,204);assert.equal(monitor.headers.get('x-vision-rate'),'3');
+assert.equal((await fetch(url+'/stream',{headers:{Authorization:'Bearer '+reader}})).status,429);
+await client.cancel();await new Promise(r=>setTimeout(r,200));
+stream=await fetch(url+'/stream',{headers:{Authorization:'Bearer '+reader,'X-Vision-Mode':'live'}});assert.equal(stream.status,200);
+await new Promise(r=>setTimeout(r,100));const live=await upload();assert.equal(live.status,204);assert.equal(live.headers.get('x-vision-rate'),'13');await stream.body.cancel();
+console.log('Stream integration: authorization, 1/3/13 FPS feedback, single viewer, frame delivery OK');
 }catch(e){console.error(e);process.exitCode=1;}finally{proc.kill();}})();
