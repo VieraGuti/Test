@@ -2,7 +2,7 @@ package com.mobile.portal;
 import android.app.Activity;import android.os.Bundle;import android.content.Intent;import android.net.Uri;import android.graphics.Color;import android.view.View;import android.webkit.*;import android.widget.*;
 public class MainActivity extends Activity {
  WebView web; TextView status; ProgressBar progress;
- @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(Color.rgb(20,20,20));getWindow().setNavigationBarColor(Color.rgb(20,20,20));
+ @Override public void onCreate(Bundle b){super.onCreate(b);if(BuildConfig.FLAVOR.equals("wipeside")){startActivity(new Intent(this,WipesideActivity.class));finish();return;}getWindow().setStatusBarColor(Color.rgb(20,20,20));getWindow().setNavigationBarColor(Color.rgb(20,20,20));
  LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(Color.rgb(20,20,20));setContentView(root);
  TextView title=new TextView(this);title.setText(getString(R.string.app_name));title.setTextSize(22);title.setTextColor(Color.WHITE);title.setPadding(24,18,24,18);root.addView(title);
  progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);root.addView(progress,new LinearLayout.LayoutParams(-1,6));status=new TextView(this);status.setTextColor(Color.WHITE);status.setPadding(20,12,20,12);status.setVisibility(View.GONE);root.addView(status);
