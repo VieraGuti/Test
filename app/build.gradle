@@ -1,0 +1,12 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'com.mobile.portal'
+ compileSdk 35
+ defaultConfig { minSdk 26; targetSdk 34; versionCode 1; versionName '0.1'; buildConfigField 'String', 'HOME', '"https://wipesiderce.website/"' }
+ buildFeatures { buildConfig true }
+ flavorDimensions 'brand'
+ productFlavors {
+  wipeside { dimension 'brand'; applicationId 'website.wipesiderce.android'; resValue 'string', 'app_name', 'WIPESIDE' }
+  zentral { dimension 'brand'; applicationId 'com.cinezentralcenter.android'; resValue 'string', 'app_name', 'Zentral Center'; buildConfigField 'String', 'HOME', '"https://cinezentralcenter.com/"' }
+ }
+}
