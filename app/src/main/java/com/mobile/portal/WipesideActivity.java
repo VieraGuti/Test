@@ -1,6 +1,6 @@
 package com.mobile.portal;
 import android.app.Activity;import android.os.Bundle;import android.graphics.Color;import android.graphics.Typeface;import android.graphics.drawable.GradientDrawable;import android.view.*;import android.webkit.*;import android.widget.*;import android.net.Uri;
-import org.json.*;import java.net.*;import java.io.*;import java.util.*;import java.util.concurrent.*;
+import org.json.*;import java.net.URL;import java.net.HttpURLConnection;import java.io.*;import java.util.*;import java.util.concurrent.*;
 public class WipesideActivity extends Activity {
  final int BG=0xff101115,CARD=0xff1d2027,LINE=0xff30343e,RED=0xfff44848,WHITE=0xfff6f7fa,MUTED=0xffa4a9b5;
  final String HOST="https://wipesiderce.website";
