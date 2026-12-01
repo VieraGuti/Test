@@ -11,7 +11,7 @@ $env:ANDROID_HOME=$sdk
 $env:ANDROID_SDK_ROOT=$sdk
 $jdkCandidates=@($env:JAVA_HOME, 'C:\Program Files\Android\Android Studio\jbr') | Where-Object { $_ -and (Test-Path (Join-Path $_ 'bin\java.exe')) }
 $jdk = $null
-foreach($candidate in $jdkCandidates){$v=& (Join-Path $candidate 'bin\java.exe') -version 2>&1 | Out-String;if($v -match 'version "17\.'){$jdk=$candidate;break}}
+foreach($candidate in $jdkCandidates){$v=Get-Content (Join-Path $candidate 'release') -Raw -ErrorAction SilentlyContinue;if($v -match 'JAVA_VERSION="17\.'){$jdk=$candidate;break}}
 if(-not $jdk){
  $jdk=Join-Path $PSScriptRoot 'jdk17'
  if(-not (Test-Path (Join-Path $jdk 'bin\java.exe'))){
