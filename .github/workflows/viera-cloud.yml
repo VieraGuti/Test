@@ -1,0 +1,41 @@
+name: Build VIERA CLOUD
+on:
+  push:
+    branches: [viera-cloud-gaming]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build native APK and corresponding source
+        run: bash build-render.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VIERA-CLOUD-0.1
+          path: output/
+          if-no-files-found: error
+  windows-check:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Windows script syntax
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$pwd\windows\VieraCloud.ps1",[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | Format-List; exit 1 }
+          Compress-Archive -Path windows\* -DestinationPath VieraCloud-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VIERA-CLOUD-Windows
+          path: VieraCloud-Windows.zip
