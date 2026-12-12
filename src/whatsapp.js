@@ -97,6 +97,35 @@ function safeLogError(prefix, error) {
   console.error(prefix, error?.message || error);
 }
 
+// Diagnóstico sin datos personales: solo últimos 4 dígitos, tipo y códigos
+// de Meta. Sin estos logs, un webhook que llega pero no se responde (firma
+// rechazada, destinatario no permitido en el número de prueba, entrega
+// fallida) era invisible en consola y se depuraba a ciegas.
+export function maskPhone(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits ? `…${digits.slice(-4)}` : '…????';
+}
+
+export function summarizeWebhookStatuses(payload) {
+  const out = [];
+  for (const entry of payload?.entry || []) {
+    for (const change of entry?.changes || []) {
+      for (const status of change?.value?.statuses || []) {
+        const errors = (status?.errors || []).map(e => ({
+          code: e?.code ?? null,
+          title: String(e?.title || e?.message || '').slice(0, 160)
+        }));
+        out.push({
+          status: String(status?.status || 'unknown'),
+          to: maskPhone(status?.recipient_id),
+          errors
+        });
+      }
+    }
+  }
+  return out;
+}
+
 function guardedResponseText(text) {
   const raw = String(text ?? '');
   const check = validateCinemaResponse(raw, cinemaConfig());
@@ -202,8 +231,13 @@ async function graphMessage(body, historyMeta = {}) {
   try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
   if (!response.ok) {
     const msg = data?.error?.message || data?.raw || `HTTP ${response.status}`;
-    throw new Error(`WhatsApp Graph API ${response.status}: ${truncate(msg, 500)}`);
+    const code = data?.error?.code ? ` code=${data.error.code}` : '';
+    const subcode = data?.error?.error_subcode ? ` subcode=${data.error.error_subcode}` : '';
+    // code=131030 = destinatario no está en la lista permitida del número
+    // de prueba de Meta; hay que añadirlo en Meta > WhatsApp > API Setup.
+    throw new Error(`WhatsApp Graph API ${response.status}${code}${subcode} para ${maskPhone(body.to)}: ${truncate(msg, 500)}`);
   }
+  console.log(`[WHATSAPP SEND] ${body.type || 'mensaje'} → ${maskPhone(body.to)} aceptado por Meta`);
   const historyText = historyTextFromOutboundBody(body);
   if (historyText) {
     await appendDailyChatHistory(body.to, {
@@ -3134,12 +3168,23 @@ async function rememberContact(to, name) {
 }
 
 export async function processWhatsAppWebhook(payload) {
+  for (const status of summarizeWebhookStatuses(payload)) {
+    if (status.status === 'failed' || status.errors.length) {
+      console.error(`[WHATSAPP STATUS] entrega ${status.status} → ${status.to}`, status.errors);
+    } else {
+      console.log(`[WHATSAPP STATUS] ${status.status} → ${status.to}`);
+    }
+  }
   for (const entry of payload?.entry || []) {
     for (const change of entry?.changes || []) {
       const value = change?.value;
       for (const message of value?.messages || []) {
         const inbound = extractInbound(value, message);
-        if (!inbound.to || await alreadyProcessed(inbound.messageId)) continue;
+        console.log(`[WHATSAPP IN] ${inbound.messageType || message?.type || 'mensaje'} de ${maskPhone(inbound.to)}`);
+        if (!inbound.to || await alreadyProcessed(inbound.messageId)) {
+          if (inbound.to) console.log(`[WHATSAPP IN] duplicado ignorado de ${maskPhone(inbound.to)}`);
+          continue;
+        }
         await rememberContact(inbound.to, inbound.name);
         await appendDailyChatHistory(inbound.to, {
           role: 'customer',
@@ -3273,9 +3318,11 @@ function handler(req, res) {
       && givenToken.length === expectedToken.length
       && crypto.timingSafeEqual(givenToken, expectedToken);
     if (mode === 'subscribe' && tokenOk) {
+      console.log('[WHATSAPP WEBHOOK] verificación GET de Meta OK');
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
       res.end(challenge || '');
     } else {
+      console.warn('[WHATSAPP WEBHOOK] verificación GET rechazada: modo o verify token no coinciden con el .env');
       res.writeHead(403); res.end('Forbidden');
     }
     return;
@@ -3283,8 +3330,13 @@ function handler(req, res) {
   if (req.method === 'POST') {
     collectBody(req).then(raw => {
       if (!verifySignature(raw, req.headers['x-hub-signature-256'])) {
+        // Si esto sale en consola, el WHATSAPP_APP_SECRET del .env no es el
+        // de la app que envía el webhook (o falta): Meta entrega, pero el
+        // bot descarta todo en silencio aparente.
+        console.error('[WHATSAPP WEBHOOK] POST rechazado: firma no válida, revisa WHATSAPP_APP_SECRET');
         res.writeHead(401); res.end('Bad signature'); return;
       }
+      console.log('[WHATSAPP WEBHOOK] POST recibido y firma OK');
       let payload;
       try { payload = JSON.parse(raw.toString('utf8')); }
       catch { res.writeHead(400); res.end('Bad JSON'); return; }

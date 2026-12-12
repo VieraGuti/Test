@@ -156,14 +156,26 @@ async function resolveCloudflaredExecutable() {
   return downloadCloudflared();
 }
 
-async function graphPost(url, body = undefined) {
-  const response = await fetch(url, {
+export function buildSubscribedAppsForm(callback, verifyToken) {
+  // La referencia de Meta para subscribed_apps usa parámetros de
+  // formulario (curl -d override_callback_uri=... -d verify_token=...),
+  // no un cuerpo JSON. Con JSON Meta devolvía «Invalid parameter» y el
+  // webhook quedaba apuntando al túnel anterior tras cada reinicio.
+  return new URLSearchParams({
+    override_callback_uri: String(callback || ''),
+    verify_token: String(verifyToken || '')
+  });
+}
+
+async function graphPost(url, body = undefined, { form = false, fetchImpl = fetch } = {}) {
+  const response = await fetchImpl(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${config.whatsappAccessToken}`,
-      ...(body ? { 'Content-Type': 'application/json' } : {})
+      ...(body ? { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' } : {})
     },
-    ...(body ? { body: JSON.stringify(body) } : {})
+    ...(body ? { body: form ? body.toString() : JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(20000)
   });
 
   const raw = await response.text();
@@ -173,7 +185,9 @@ async function graphPost(url, body = undefined) {
   if (!response.ok) {
     const msg = payload?.error?.message || payload?.raw || `${response.status} ${response.statusText}`;
     const code = payload?.error?.code ? ` code=${payload.error.code}` : '';
-    throw new Error(`Meta Graph API ${response.status}${code}: ${msg}`);
+    const subcode = payload?.error?.error_subcode ? ` subcode=${payload.error.error_subcode}` : '';
+    const trace = payload?.error?.fbtrace_id ? ` fbtrace=${payload.error.fbtrace_id}` : '';
+    throw new Error(`Meta Graph API ${response.status}${code}${subcode}${trace}: ${msg}`);
   }
 
   return payload;
@@ -199,7 +213,7 @@ async function waitUntilPublic(origin) {
   throw new Error(`El Quick Tunnel no respondió en /health: ${lastError?.message || 'sin respuesta'}`);
 }
 
-export async function updateMetaWhatsAppWebhook(origin) {
+export async function updateMetaWhatsAppWebhook(origin, { attempts = 4, delayMs = 5000, fetchImpl = fetch } = {}) {
   if (!config.whatsappAutoUpdateMetaWebhook) return false;
   if (!config.whatsappAccessToken || !config.whatsappBusinessAccountId || !config.whatsappVerifyToken) {
     throw new Error('Faltan WHATSAPP_ACCESS_TOKEN, WHATSAPP_BUSINESS_ACCOUNT_ID o WHATSAPP_VERIFY_TOKEN');
@@ -208,14 +222,37 @@ export async function updateMetaWhatsAppWebhook(origin) {
   const endpoint = `https://graph.facebook.com/${config.whatsappApiVersion}/${encodeURIComponent(config.whatsappBusinessAccountId)}/subscribed_apps`;
   const callback = buildWhatsAppWebhookUrl(origin);
 
-  await graphPost(endpoint);
-  await graphPost(endpoint, {
-    override_callback_uri: callback,
-    verify_token: config.whatsappVerifyToken
-  });
-
-  console.log(`[WHATSAPP TUNNEL] Meta actualizado automáticamente → ${callback}`);
-  return true;
+  // Meta verifica el callback en el momento de guardarlo. Un Quick Tunnel
+  // recién creado puede responder en /health desde este servidor antes de
+  // que Meta pueda resolverlo, así que se reintenta con espera creciente
+  // en vez de rendirse al primer fallo (antes el webhook quedaba viejo
+  // hasta el siguiente reinicio).
+  let lastError = null;
+  for (let attempt = 1; attempt <= Math.max(1, attempts); attempt++) {
+    try {
+      await graphPost(endpoint, undefined, { fetchImpl });
+      try {
+        await graphPost(endpoint, buildSubscribedAppsForm(callback, config.whatsappVerifyToken), { form: true, fetchImpl });
+      } catch (formError) {
+        // Respaldo: algunas versiones de la Graph API aceptan JSON aquí.
+        console.warn(`[WHATSAPP TUNNEL] subscribed_apps en formulario falló (${formError?.message || formError}); probando JSON…`);
+        await graphPost(endpoint, {
+          override_callback_uri: callback,
+          verify_token: config.whatsappVerifyToken
+        }, { fetchImpl });
+      }
+      console.log(`[WHATSAPP TUNNEL] Meta actualizado automáticamente → ${callback}`);
+      return true;
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) {
+        const wait = delayMs * attempt;
+        console.warn(`[WHATSAPP TUNNEL] Actualizar Meta falló (intento ${attempt}/${attempts}): ${error?.message || error}. Reintento en ${Math.round(wait / 1000)} s…`);
+        await sleep(wait);
+      }
+    }
+  }
+  throw lastError || new Error('No se pudo actualizar el webhook en Meta');
 }
 
 async function activateOrigin(origin) {

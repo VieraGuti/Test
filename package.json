@@ -1,8 +1,8 @@
 {
   "name": "zentral-community-bot",
-  "version": "2.25.0",
+  "version": "2.26.0",
   "private": true,
-  "description": "Bot público/comunidad de Cines Zentral Center — V2.25: ≤3 años gratis confirmado, tarjeta/efectivo, comida de fuera norma de la casa, justificantes",
+  "description": "Bot público/comunidad de Cines Zentral Center — V2.26: webhook de WhatsApp se actualiza solo tras reiniciar (formulario + reintentos) y logs de diagnóstico sin datos personales",
   "type": "module",
   "main": "index.js",
   "scripts": {
