@@ -1,0 +1,23 @@
+{
+  "name": "zentral-community-bot",
+  "version": "2.25.0",
+  "private": true,
+  "description": "Bot público/comunidad de Cines Zentral Center — V2.25: ≤3 años gratis confirmado, tarjeta/efectivo, comida de fuera norma de la casa, justificantes",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test",
+    "check": "node --check src/index.js && node --check src/interactions.js && node --check src/moderation.js && node --check src/spoiler.js && node --check src/whatsapp.js && node --check src/birthday.js && node --check src/movie-release.js && node --check src/whatsapp-intelligence.js && node --check src/brain.js && node --check src/response-guard.js && node --check src/transcripts.js && node --check src/whatsapp-tunnel.js && node --check src/assistant/index.js && node --check src/assistant/intent-engine.js && node --check src/assistant/choice-resolver.js && node --check src/assistant/dialogue-manager.js && node --check src/assistant/release-orchestrator.js && node --check src/assistant/open-web-release.js && node --check src/assistant/response-style.js && node --check src/assistant/source-policy.js && node --check index.js && node --check src/assistant/movie-question.js && node --check src/assistant/movie-knowledge-engine.js && node --check src/assistant/providers/tmdb-provider.js && node --check src/assistant/providers/wikidata-movie-provider.js && node --check src/assistant/providers/wikipedia-provider.js && node --check src/zentral-widget.js && node --check src/session-display.js && node --check src/discord-safe.js && node --check src/assistant/llm.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1",
+    "dotenv": "^16.6.1",
+    "playwright-core": "^1.55.0",
+    "puppeteer": "^25.16.0"
+  }
+}

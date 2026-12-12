@@ -1,0 +1,422 @@
+{
+  "business": {
+    "name": "Cines Zentral Center",
+    "location": "Playa de las Américas, Arona, Tenerife",
+    "website": "https://cinezentralcenter.com/",
+    "phone": "600 907 823",
+    "customerServiceEmail": "atencionalcliente.cine@cinezentralcenter.com",
+    "ticketIncidentEmail": "incidencias@kinetike.es",
+    "parking": "3 horas gratis con la entrada de cine",
+    "rooms": {
+      "1": 186,
+      "2": 186,
+      "3": 107,
+      "4": 83
+    },
+    "groupsContact": {
+      "name": "Alexis",
+      "phone": "",
+      "note": "Encargado que coordina grupos/colegios. Pon el teléfono aquí solo si quieres que el bot se lo dé a los clientes; si está vacío, el bot recoge el lead y lo pasa al personal."
+    },
+    "groups": {
+      "pricePerPerson": 5,
+      "currency": "EUR",
+      "minimumPeople": null,
+      "leadTimeDays": 7,
+      "teachersPay": true,
+      "bigCaseThreshold": 40,
+      "note": "Precio de grupo/colegios confirmado por Angel 2026-12-12: 5€ por persona, profesores incluidos (pagan), sin mínimo, pedir con al menos 1 semana. El teléfono de Alexis solo se facilita en casos grandes (>=40 personas) y solo si groupsContact.phone está relleno."
+    },
+    "boxOffice": {
+      "opens": "16:00",
+      "sundayOpens": "11:30",
+      "note": "Taquilla abre todos los días a las 16:00 y domingos a las 11:30 (Angel 2026-12-12)."
+    },
+    "childPolicy": {
+      "freeUpToAge": 3,
+      "note": "Hasta 3 años gratis, confirmado por Angel 2026-12-12 (3 cumplidos no paga; más de 3 sí)."
+    },
+    "language": {
+      "vo": false,
+      "note": "No hay VO. Todo en español (Angel 2026-12-12)."
+    },
+    "accessibility": {
+      "wheelchairSpacesPerRoom": 2,
+      "companionFree": false,
+      "note": "Dos espacios para sillas de ruedas en todas las salas; el acompañante no entra gratis."
+    },
+    "cancellations": {
+      "boxOffice": "Si las entradas se compraron en taquilla, la cancelación/cambio se hace en taquilla.",
+      "online": "Si se compraron online, hay que comunicarse con Kinetike indicando nombre, número de teléfono y número localizador."
+    },
+    "birthdayBooking": {
+      "minChildren": 7,
+      "leadTimeDays": 7,
+      "depositEur": 50,
+      "depositWhere": "venir a pagar la reserva al cine"
+    },
+    "tone": "usted siempre; somos una empresa seria",
+    "paymentMethods": {
+      "accepted": [
+        "tarjeta",
+        "efectivo"
+      ],
+      "note": "Tarjeta y efectivo. Sin Bizum confirmado."
+    },
+    "outsideFood": {
+      "houseRule": "no",
+      "note": "Según la jefa no; según la ley sí (Angel 2026-12-12). El bot lo presenta como norma de la casa y deriva casos especiales al personal, sin afirmar prohibición legal."
+    },
+    "discountProof": {
+      "estudiantes": "carnet de estudiante",
+      "pensionistas": "DNI",
+      "familiaNumerosa": "sin confirmar",
+      "carnetJoven": "sin confirmar"
+    }
+  },
+  "prices": [
+    {
+      "label": "Entrada normal",
+      "price": 6.5
+    },
+    {
+      "label": "Niños hasta 7 años",
+      "price": 5.0
+    },
+    {
+      "label": "Estudiantes",
+      "price": 5.0
+    },
+    {
+      "label": "Pensionistas",
+      "price": 5.0
+    },
+    {
+      "label": "Miércoles y jueves · Día del espectador",
+      "price": 5.0,
+      "note": "Excepto festivos"
+    },
+    {
+      "label": "Matinal domingo 12:00",
+      "price": 5.0
+    }
+  ],
+  "combos": [
+    {
+      "name": "Combo 1",
+      "price": 3.5,
+      "items": [
+        "Cotufas pequeñas",
+        "Refresco pequeño de grifo"
+      ],
+      "drinkOptions": [
+        "Coca-Cola",
+        "Coca-Cola Zero",
+        "Sprite",
+        "Fanta Limón",
+        "Fanta Naranja"
+      ]
+    },
+    {
+      "name": "Combo 2",
+      "price": 4.5,
+      "items": [
+        "Cotufas medianas",
+        "Refresco mediano de grifo"
+      ],
+      "drinkOptions": [
+        "Coca-Cola",
+        "Coca-Cola Zero",
+        "Sprite",
+        "Fanta Limón",
+        "Fanta Naranja"
+      ]
+    },
+    {
+      "name": "Combo 3",
+      "price": 5.5,
+      "items": [
+        "Cotufas grandes",
+        "Refresco grande de grifo"
+      ],
+      "note": "Refresco extragrande: +1,00 €",
+      "drinkOptions": [
+        "Coca-Cola",
+        "Coca-Cola Zero",
+        "Sprite",
+        "Fanta Limón",
+        "Fanta Naranja"
+      ]
+    },
+    {
+      "name": "Combo 4",
+      "price": 7.5,
+      "items": [
+        "Cotufas grandes",
+        "2 refrescos grandes de grifo"
+      ],
+      "drinkOptions": [
+        "Coca-Cola",
+        "Coca-Cola Zero",
+        "Sprite",
+        "Fanta Limón",
+        "Fanta Naranja"
+      ]
+    }
+  ],
+  "bar": [
+    {
+      "label": "Golosinas / regaliz",
+      "priceText": "1 €"
+    },
+    {
+      "label": "Papas",
+      "priceText": "2 € – 3,50 € según producto"
+    },
+    {
+      "label": "Monster",
+      "priceText": "2,50 €"
+    },
+    {
+      "label": "Agua",
+      "priceText": "1 €"
+    }
+  ],
+  "birthdays": [
+    {
+      "name": "Pack 1 · Solo cine",
+      "pricePerChild": 5,
+      "items": [
+        "Entrada de cine"
+      ]
+    },
+    {
+      "name": "Pack 2 · Cine + Combo 1",
+      "pricePerChild": 8,
+      "items": [
+        "Entrada de cine",
+        "Combo 1"
+      ]
+    },
+    {
+      "name": "Pack 3 · Cine + Combo 1 + merienda",
+      "pricePerChild": 15,
+      "items": [
+        "Entrada de cine",
+        "Combo 1",
+        "Nuggets",
+        "Papas fritas",
+        "Paninis"
+      ]
+    }
+  ],
+  "birthdayNote": "Padres/adultos se cobran aparte. Para reservar, el personal debe confirmar disponibilidad y condiciones.",
+  "rules": {
+    "no3D": true,
+    "neverClaimUnder3Free": false
+  },
+  "products": {
+    "popcorn": [
+      {
+        "label": "Cotufa pequeña",
+        "price": 2.5
+      },
+      {
+        "label": "Cotufa mediana",
+        "price": 3.0
+      },
+      {
+        "label": "Cotufa grande",
+        "price": 3.5
+      }
+    ],
+    "fountain": [
+      {
+        "label": "Vaso pequeño",
+        "price": 1.5
+      },
+      {
+        "label": "Vaso mediano",
+        "price": 2.0
+      },
+      {
+        "label": "Vaso grande",
+        "price": 2.5
+      },
+      {
+        "label": "Vaso extragrande",
+        "price": 3.5
+      }
+    ],
+    "fountainOptions": [
+      "Coca-Cola",
+      "Coca-Cola Zero",
+      "Sprite",
+      "Fanta Limón",
+      "Fanta Naranja"
+    ],
+    "drinks": [
+      {
+        "label": "Agua",
+        "price": 1.0
+      },
+      {
+        "label": "Nestea Mango-Piña",
+        "price": 1.5
+      },
+      {
+        "label": "Nestea Melocotón",
+        "price": 1.5
+      },
+      {
+        "label": "Nestea Limón",
+        "price": 1.5
+      },
+      {
+        "label": "Nestea Maracuyá",
+        "price": 1.5
+      },
+      {
+        "label": "Aquarius Naranja",
+        "price": 1.5
+      },
+      {
+        "label": "Aquarius Limón",
+        "price": 1.5
+      },
+      {
+        "label": "Clipper",
+        "price": 1.5
+      },
+      {
+        "label": "Appletiser",
+        "price": 1.5
+      },
+      {
+        "label": "Powerade",
+        "price": 2.0
+      },
+      {
+        "label": "Monster",
+        "price": 2.5
+      }
+    ],
+    "chocolates": [
+      {
+        "label": "Toblerone",
+        "price": 3.0
+      },
+      {
+        "label": "M&M Chocolate",
+        "price": 2.0
+      },
+      {
+        "label": "Kinder Bueno",
+        "price": 2.5
+      },
+      {
+        "label": "Twirl",
+        "price": 2.0
+      },
+      {
+        "label": "Twix",
+        "price": 2.0
+      },
+      {
+        "label": "Snickers",
+        "price": 2.0
+      },
+      {
+        "label": "Maltesers",
+        "price": 2.0
+      },
+      {
+        "label": "Kit Kat",
+        "price": 2.0
+      },
+      {
+        "label": "Bounty",
+        "price": 2.0
+      },
+      {
+        "label": "Lion",
+        "price": 2.0
+      },
+      {
+        "label": "Mars",
+        "price": 2.0
+      },
+      {
+        "label": "Tirma",
+        "price": 1.0
+      }
+    ],
+    "snacks": [
+      {
+        "label": "Pringles pequeña",
+        "price": 1.5
+      },
+      {
+        "label": "Pringles grande",
+        "price": 3.0
+      },
+      {
+        "label": "Papas fritas",
+        "price": 2.0
+      },
+      {
+        "label": "Doritos",
+        "price": 3.0
+      },
+      {
+        "label": "Risketos",
+        "price": 2.0
+      },
+      {
+        "label": "Gusanitos",
+        "price": 2.0
+      },
+      {
+        "label": "Triskys",
+        "price": 2.0
+      },
+      {
+        "label": "Cheetos Pelotazos",
+        "price": 2.5
+      },
+      {
+        "label": "Conos de maíz",
+        "price": 2.0
+      },
+      {
+        "label": "Palomitas snack",
+        "price": 2.0
+      },
+      {
+        "label": "Takis",
+        "price": 3.0
+      },
+      {
+        "label": "Lay's 250 g",
+        "price": 3.5
+      }
+    ],
+    "candy": [
+      {
+        "label": "Gominolas",
+        "price": 1.0
+      },
+      {
+        "label": "Regaliz",
+        "price": 1.0
+      }
+    ]
+  },
+  "services": {
+    "childrenPlayground": false,
+    "playroom": false,
+    "gamingEvents": false,
+    "threeD": false,
+    "parkingHoursFreeWithTicket": 3
+  }
+}

@@ -1,0 +1,9 @@
+# Una palabra/frase por línea. Se ignoran líneas con #.
+# Lista inicial deliberadamente corta: amplíala según las normas del servidor.
+subnormal
+mongolo
+maricon
+maricón
+hijo de puta
+hijoputa
+puta mierda
