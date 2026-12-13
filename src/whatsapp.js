@@ -12,7 +12,7 @@ import { nextTicketNumber, ticketLabel, writeTranscript, archiveTranscriptRecord
 import { parseWhatsAppDateQuery, parseWhatsAppTimeQuery, minutesInPartOfDay, isContextualFollowup, parsePeopleQuote, parseBirthdayChildren, movieInfoQuestion, sessionOrderQuestion, parseRequestedMinutes, parseAges, ticketDayPricingRule, weekdayNameForDateKey, ordinalChoice, parseGroupCounts, normalizeCasualQuery } from './whatsapp-intelligence.js';
 import { analyzeCustomerTone, buildTurnDecision, mergeStructuredMemory, buildHandoffCase, goalFromIntent, gapClusterSignature, extractCaseFacts } from './brain.js';
 import { validateCinemaResponse } from './response-guard.js';
-import { BIRTHDAY_POLICY, birthdayPackNumber, birthdayQuestionKind, birthdayQuestionKinds, isBirthdayFollowup, birthdayOverviewText, birthdayPackOptionsText, birthdayPolicyAnswer, mergeBirthdayPlan, birthdayPlanPrompt, birthdayQuoteForPlan, birthdayReplyKind, birthdayPlanReady, birthdayHandoffSummary, isBirthdayKidFriendly, rankBirthdayMovieEntries, evaluateBirthdayWatch, birthdayWatchKey } from './birthday.js';
+import { BIRTHDAY_POLICY, birthdayPackNumber, birthdayQuestionKind, birthdayQuestionKinds, isBirthdayFollowup, birthdayOverviewText, birthdayPackOptionsText, birthdayPolicyAnswer, outsideCakeAnswer, mergeBirthdayPlan, birthdayPlanPrompt, birthdayQuoteForPlan, birthdayReplyKind, birthdayPlanReady, birthdayHandoffSummary, isBirthdayKidFriendly, rankBirthdayMovieEntries, evaluateBirthdayWatch, birthdayWatchKey } from './birthday.js';
 import { extractReleaseTitle, looksLikeReleaseQuestion, looksLikeBareMovieTitle } from './movie-release.js';
 import { analyzeConversationTurn, resolveReleaseConversation, resolveSelectedReleaseCandidate, detectMovieKnowledgeQuestions, resolveMovieKnowledge, resolveSelectedMovieKnowledgeCandidate } from './assistant/index.js';
 import { askZentralAi } from './assistant/llm.js';
@@ -2509,6 +2509,16 @@ async function handleNaturalText(to, text, name, options = {}) {
       { id:'menu:showtimes', title:'🎞️ Cartelera' },
       { id:'menu:prices', title:'💶 Precios' },
       { id:'human:request', title:'👤 Personal' }
+    ]);
+  }
+  // Tarta de fuera: sí, en cualquier contexto (bug en vivo v2.28: sin flujo
+  // de cumpleaños caía en outside_food/fallback «dato no confirmado»).
+  {
+    const cake = outsideCakeAnswer(text);
+    if (cake) return sendWhatsAppButtons(to, cake, [
+      { id:'info:birthdays', title:'🎂 Cumpleaños' },
+      { id:'human:request', title:'👤 Personal' },
+      { id:'menu:home', title:'🏠 Menú' }
     ]);
   }
   // Contexto de flujo caducado: tras 6 h sin actividad no seguimos un

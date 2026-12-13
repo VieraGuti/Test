@@ -237,6 +237,19 @@ export function birthdayPackOptionsText(plan = {}, cinemaConfig = {}) {
   return lines.join('\n');
 }
 
+// Intercepto sin contexto: la tarta de cumpleaños de fuera está permitida
+// aunque el cliente pregunte en frío, sin flujo de cumpleaños activo.
+// No captura comida de fuera general (eso sigue siendo norma de la casa).
+export function outsideCakeAnswer(rawText = '') {
+  const t = normalize(rawText);
+  const cake = /\b(?:tarta|pastel|bizcocho)\b/.test(t);
+  if (!cake) return null;
+  const outside = /\b(?:de fuera|del exterior|de casa|propia|propio|comprada fuera|hecha en casa)\b/.test(t);
+  const bring = /\b(?:puedo|podemos|se puede|dejan|dejar|permiten|permitido|traer|llevar|meter|entrar con|llevarla|traerla|llevarlo|traerlo)\b/.test(t);
+  if (!outside && !bring) return null;
+  return '🎂 Sí, puede traer la *tarta de fuera* para el cumpleaños sin problema.';
+}
+
 export function birthdayPolicyAnswer(kind, cinemaConfig = {}) {
   if (kind === 'maximum') {
     return `Máximo como tal no tenemos establecido. El mínimo para cumpleaños es de *${BIRTHDAY_POLICY.minChildren} niños*.`;
