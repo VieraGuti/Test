@@ -102,6 +102,22 @@ export function looksLikeBareMovieTitle(rawText='') {
   // Preguntas en inglés y fragmentos conversacionales tampoco son títulos.
   if (/\b(?:what|when|where|how|much|many|do|does|did|you|your|have|has|the|is|are|can|could|tickets?|showing|showtimes?|subtitles?|english|last|today|tonight|please|thanks|hi|hello)\b/.test(t)) return false;
   if (/\b(?:queria|quería|pregunto|preguntar|decir|decirme|saber|se puede|puede|pueden|dejan|deja|llevar|traer|meter|entrar|salir|reservar|comprar|cambiar|devolver)\b/.test(t)) return false;
+  // QA en vivo v2.29: «Jajaaa», «Eres retrasado?» y «Y comida?» se buscaron
+  // como películas. Risas, insultos, acuses y seguimientos «y + sustantivo
+  // del dominio» nunca son títulos.
+  if (/^(?:(?:ja|je|ji|jo|ju|ha|he|hi|ho|hu)+[aeiou]*|xd+|lol|lmao)$/.test(t.replace(/ /g,''))) return false;
+  if (/^(?:ok|vale|ah vale|ah ok|bueno|claro|perfecto|genial|bien|entendido|listo)$/.test(t)) return false;
+  if (/\b(?:retrasad\w*|tont\w*|inutil\w*|idiota\w*|imbecil\w*|estupid\w*|subnormal\w*|gilipollas|mierda|asco|basura|incompetente\w*|eres|sois)\b/.test(t)) return false;
+  if (/^(?:y|e)\s+(?:la\s+|el\s+|las\s+|los\s+)?(?:comida|bebida|bebidas|palomitas|cotufas|refresco|refrescos|agua|cerveza|snacks?|chuches|golosinas|merienda|tarta|pastel|bizcocho|parking|aparcamiento|precio|precios|entradas?|bar|taquilla)$/.test(t)) return false;
+  if (/\b(?:comida|bebida|bebidas|palomitas|cotufas|refrescos?|merienda|chuches|golosinas|snacks?)\b/.test(t)) return false;
+  // Sin señal clara de título (mayúscula inicial en alguna palabra de
+  // contenido, dígito de secuela o varias palabras de contenido), una
+  // frase corta en minúsculas es conversación, no una película.
+  const rawWords = raw.replace(/[¿?¡!.,;:]+/g,' ').split(/\s+/).filter(Boolean);
+  const hasCapitalized = rawWords.some(w => /^[A-ZÁÉÍÓÚÑ]/.test(w) && w.length >= 3);
+  const hasDigit = /\d/.test(raw);
+  const contentTokens = tokens.filter(token => token.length >= 3);
+  if (!hasCapitalized && !hasDigit && contentTokens.length < 3) return false;
   return /\?$/.test(raw) || tokens.length <= 4;
 }
 

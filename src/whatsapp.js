@@ -19,6 +19,8 @@ import { askZentralAi } from './assistant/llm.js';
 import { detectAllergy, allergyAnswer, lostPropertyAnswer, complaintAnswer, babyAnswer, reserveWithoutPayingAnswer, giftCardAnswer, barClosingAnswer, adultBirthdayAnswer, emojiBirthdayAnswer, insultPriceAnswer, closingThanksAnswer, genreCorrection, exitTimeQuestion, exitTimeAnswer, friendsGroupAnswer, familiaNumerosaNote, soldOutAdvice } from './qa-round2.js';
 export { detectAllergy, allergyAnswer, parseLostProperty, lostPropertyAnswer, complaintAnswer, babyAnswer, reserveWithoutPayingAnswer, giftCardAnswer, barClosingAnswer, adultBirthdayAnswer, emojiBirthdayAnswer, insultPriceAnswer, closingThanksAnswer, genreCorrection, exitTimeQuestion, exitTimeAnswer, friendsGroupAnswer, familiaNumerosaNote } from './qa-round2.js';
 export { parseAges, parsePartyRequest } from './whatsapp-intelligence.js';
+import { laughterAnswer, botInsultAnswer, domainFollowupAnswer } from './conversational.js';
+export { laughterAnswer, botInsultAnswer, domainFollowupAnswer } from './conversational.js';
 
 let server = null;
 let starting = null;
@@ -2520,6 +2522,24 @@ async function handleNaturalText(to, text, name, options = {}) {
       { id:'human:request', title:'👤 Personal' },
       { id:'menu:home', title:'🏠 Menú' }
     ]);
+  }
+  // QA en vivo v2.29: «Y comida?», «Jajaaa» y «Eres retrasado?» se
+  // buscaron como películas. Conversación nunca es título.
+  {
+    const followup = domainFollowupAnswer(text);
+    if (followup) return sendWhatsAppButtons(to, followup, [
+      { id:'menu:showtimes', title:'🎞️ Cartelera' },
+      { id:'human:request', title:'👤 Personal' },
+      { id:'menu:home', title:'🏠 Menú' }
+    ]);
+    const insult = botInsultAnswer(text);
+    if (insult) return sendWhatsAppButtons(to, insult, [
+      { id:'human:request', title:'👤 Hablar con personal' },
+      { id:'menu:showtimes', title:'🎞️ Cartelera' },
+      { id:'menu:home', title:'🏠 Menú' }
+    ]);
+    const laugh = laughterAnswer(text);
+    if (laugh && !ctx.birthdayPlan?.active) return sendWhatsAppText(to, laugh);
   }
   // Contexto de flujo caducado: tras 6 h sin actividad no seguimos un
   // cumpleaños viejo como si fuera la misma conversación.
