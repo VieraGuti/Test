@@ -1,8 +1,8 @@
 {
   "name": "zentral-community-bot",
-  "version": "2.27.0",
+  "version": "2.28.0",
   "private": true,
-  "description": "Bot público/comunidad de Cines Zentral Center — V2.27: QA real WhatsApp rondas 1+2 (salida/cambio de tema, cumpleaños, alergias, accesibilidad, inglés, multi-intención, debounce, fechas imposibles)",
+  "description": "Bot público/comunidad de Cines Zentral Center — V2.28: anti-saludos espontáneos WhatsApp (tipos ignorados, mensajes antiguos re-entregados, cooldowns, dedupe ampliado) sobre QA v2.27",
   "type": "module",
   "main": "index.js",
   "scripts": {

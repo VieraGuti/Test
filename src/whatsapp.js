@@ -27,6 +27,12 @@ let discordClient = null;
 // Reserva atómica en memoria para evitar procesar dos veces el mismo webhook
 // si Meta reintenta mientras el primer request todavía está guardándose en disco.
 const liveProcessedMessageIds = new Set();
+// v2.28: límites amplios. Con 500 ids persistidos, una noche de QA
+// intensa (cientos de mensajes) expulsaba wamids antiguos y una
+// re-entrega tardía de Meta tras cambiar el webhook/túnel se procesaba
+// como mensaje nuevo: saludos/cartelera "espontáneos" horas después.
+export const MAX_PERSISTED_PROCESSED_IDS = 5000;
+export const MAX_LIVE_PROCESSED_IDS = 10000;
 
 const STOPWORDS = new Set(['la','el','los','las','de','del','una','un','y','en','a','que','me','para','por','al','ver','quiero','peli','pelicula','pelis','cine']);
 
@@ -462,7 +468,7 @@ async function alreadyProcessed(messageId) {
   // reinicios del proceso.
   if (liveProcessedMessageIds.has(messageId)) return true;
   liveProcessedMessageIds.add(messageId);
-  if (liveProcessedMessageIds.size > 1000) {
+  if (liveProcessedMessageIds.size > MAX_LIVE_PROCESSED_IDS) {
     const first = liveProcessedMessageIds.values().next().value;
     if (first) liveProcessedMessageIds.delete(first);
   }
@@ -470,16 +476,23 @@ async function alreadyProcessed(messageId) {
   const ids = getStore().whatsapp?.processedMessageIds || [];
   if (ids.includes(messageId)) return true;
 
-  await mutate(state => {
-    state.whatsapp ||= { processedMessageIds: [], contacts: {}, followers: {} };
-    state.whatsapp.processedMessageIds ||= [];
-    if (!state.whatsapp.processedMessageIds.includes(messageId)) {
-      state.whatsapp.processedMessageIds.push(messageId);
-    }
-    if (state.whatsapp.processedMessageIds.length > 500) {
-      state.whatsapp.processedMessageIds = state.whatsapp.processedMessageIds.slice(-500);
-    }
-  });
+  try {
+    await mutate(state => {
+      state.whatsapp ||= { processedMessageIds: [], contacts: {}, followers: {} };
+      state.whatsapp.processedMessageIds ||= [];
+      if (!state.whatsapp.processedMessageIds.includes(messageId)) {
+        state.whatsapp.processedMessageIds.push(messageId);
+      }
+      if (state.whatsapp.processedMessageIds.length > MAX_PERSISTED_PROCESSED_IDS) {
+        state.whatsapp.processedMessageIds = state.whatsapp.processedMessageIds.slice(-MAX_PERSISTED_PROCESSED_IDS);
+      }
+    });
+  } catch (error) {
+    // Si el guardado falla, el id ya quedó reservado en memoria: el
+    // mensaje se procesa una vez y un reintento de Meta en este proceso
+    // se ignora. Antes la excepción abortaba el resto del payload.
+    safeLogError('[WHATSAPP DEDUPE]', error);
+  }
   return false;
 }
 
@@ -732,10 +745,115 @@ function greeting() {
   return '¡Buenas! 👋 ¿En qué podemos ayudarle?';
 }
 
-async function sendHome(to) {
+// --- v2.28: anti-saludos espontáneos -------------------------------------
+// Tipos que NUNCA deben provocar respuesta: reacciones a mensajes del
+// bot, stickers, eventos de sistema/efímeros y tipos desconocidos o no
+// soportados. Antes todo lo no-texto caía en sendHome() y el cliente
+// recibía un "¡Buenas!" sin haber escrito nada.
+export const IGNORED_INBOUND_TYPES = new Set(['reaction', 'sticker', 'system', 'unsupported', 'ephemeral']);
+// Tipos con contenido que el bot no puede procesar: aviso educado único
+// con cooldown (salvo que traigan caption, que se procesa como texto).
+export const MEDIA_INBOUND_TYPES = new Set(['audio', 'image', 'video', 'document', 'location', 'contacts', 'order']);
+
+export function classifyWhatsAppInbound(message = {}) {
+  const type = String(message?.type || '').toLowerCase();
+  if (type === 'text') {
+    return { kind: 'text', text: message.text?.body || '', actionId: null, historyText: message.text?.body || '' };
+  }
+  if (type === 'interactive') {
+    const actionId = message.interactive?.button_reply?.id || message.interactive?.list_reply?.id || null;
+    const historyText = message.interactive?.button_reply?.title || message.interactive?.list_reply?.title || actionId || '[Opción seleccionada]';
+    return { kind: actionId ? 'action' : 'ignore', text: null, actionId, historyText, reason: actionId ? '' : 'interactive_sin_accion' };
+  }
+  if (type === 'button') {
+    const actionId = message.button?.payload || message.button?.text || null;
+    return { kind: actionId ? 'action' : 'ignore', text: null, actionId, historyText: message.button?.text || actionId || '[Botón pulsado]', reason: actionId ? '' : 'button_sin_accion' };
+  }
+  if (MEDIA_INBOUND_TYPES.has(type)) {
+    const caption = String(message[type]?.caption || '').trim();
+    if (caption) return { kind: 'text', text: caption, actionId: null, historyText: caption };
+    return { kind: 'media', text: null, actionId: null, historyText: `[Mensaje ${type}]` };
+  }
+  // reaction/sticker/system/unsupported/ephemeral y cualquier tipo
+  // futuro desconocido: silencio. Es más seguro no responder que
+  // saludar espontáneamente.
+  return { kind: 'ignore', text: null, actionId: null, historyText: `[Mensaje ${type || 'desconocido'}]`, reason: IGNORED_INBOUND_TYPES.has(type) ? type : 'tipo_desconocido' };
+}
+
+/**
+ * ¿Es un mensaje re-entregado antiguo? Meta incluye message.timestamp
+ * (segundos Unix). Tras cambiar webhook/túnel puede re-entregar
+ * mensajes de horas antes; sin este filtro se procesaban como nuevos.
+ * Sin timestamp válido no se descarta (no castigar payloads raros) y
+ * un timestamp en el futuro tampoco (relojes desajustados).
+ */
+export function inboundAgeDecision(timestamp, { now = Date.now(), maxAgeMinutes = config.whatsappMaxInboundAgeMinutes } = {}) {
+  const seconds = Number(timestamp);
+  if (!Number.isFinite(seconds) || seconds <= 0) return { stale: false, ageMinutes: null, reason: 'sin_timestamp' };
+  const ageMinutes = (Number(now) - seconds * 1000) / 60000;
+  if (!(maxAgeMinutes > 0)) return { stale: false, ageMinutes, reason: 'filtro_desactivado' };
+  return { stale: ageMinutes > maxAgeMinutes, ageMinutes, reason: ageMinutes > maxAgeMinutes ? 'antiguo' : 'reciente' };
+}
+
+/**
+ * Cooldown anti-saludo repetido: el mismo saludo no se reenvía por el
+ * mismo mensaje entrante (triggerId) ni, sin mensaje nuevo del cliente
+ * (triggerId nulo), dentro de la ventana de cooldown. Un mensaje nuevo
+ * y distinto del cliente sí puede recibir saludo (p. ej. "hola" para
+ * reiniciar un flujo).
+ */
+export function greetingCooldownDecision(contact = {}, { now = Date.now(), triggerId = null, cooldownMinutes = config.whatsappGreetingCooldownMinutes } = {}) {
+  if (triggerId && contact?.lastGreetingTriggerId && contact.lastGreetingTriggerId === triggerId) {
+    return { send: false, reason: 'mismo_mensaje' };
+  }
+  const last = Date.parse(contact?.lastGreetingAt || '');
+  if (!triggerId && cooldownMinutes > 0 && Number.isFinite(last) && Number(now) - last < cooldownMinutes * 60000) {
+    return { send: false, reason: 'cooldown' };
+  }
+  return { send: true, reason: 'ok' };
+}
+
+export function mediaNoticeCooldownDecision(contact = {}, { now = Date.now(), cooldownMinutes = config.whatsappMediaNoticeCooldownMinutes } = {}) {
+  const last = Date.parse(contact?.lastMediaNoticeAt || '');
+  if (cooldownMinutes > 0 && Number.isFinite(last) && Number(now) - last < cooldownMinutes * 60000) {
+    return { send: false, reason: 'cooldown' };
+  }
+  return { send: true, reason: 'ok' };
+}
+
+async function recordContactNotice(to, patch) {
+  await mutate(state => {
+    state.whatsapp ||= { processedMessageIds: [], contacts: {}, followers: {} };
+    state.whatsapp.contacts ||= {};
+    state.whatsapp.contacts[to] = { ...(state.whatsapp.contacts[to] || {}), ...patch };
+  }).catch(error => safeLogError('[WHATSAPP NOTICE]', error));
+}
+
+async function sendHome(to, options = {}) {
   // En WhatsApp priorizamos conversación natural. No presentamos al bot ni
   // soltamos un catálogo de ejemplos al primer “hola”.
-  return sendWhatsAppText(to, greeting());
+  const triggerId = typeof options === 'object' && options ? (options.triggerId || null) : null;
+  const contact = getStore().whatsapp?.contacts?.[to] || {};
+  const decision = greetingCooldownDecision(contact, { triggerId });
+  if (!decision.send) {
+    console.log(`[WHATSAPP GREETING] saludo suprimido (${decision.reason}) para ${maskPhone(to)}`);
+    return null;
+  }
+  const result = await sendWhatsAppText(to, greeting());
+  await recordContactNotice(to, { lastGreetingAt: new Date().toISOString(), lastGreetingTriggerId: triggerId || contact.lastGreetingTriggerId || null });
+  return result;
+}
+
+async function sendMediaNotice(to) {
+  const contact = getStore().whatsapp?.contacts?.[to] || {};
+  const decision = mediaNoticeCooldownDecision(contact);
+  if (!decision.send) {
+    console.log(`[WHATSAPP MEDIA] aviso multimedia suprimido (${decision.reason}) para ${maskPhone(to)}`);
+    return null;
+  }
+  const result = await sendWhatsAppText(to, 'Perdone, no puedo escuchar audios ni ver imágenes o documentos por aquí. ¿Me lo escribe en un mensaje de texto, por favor?');
+  await recordContactNotice(to, { lastMediaNoticeAt: new Date().toISOString() });
+  return result;
 }
 
 async function sendMovieList(to, { requestedMinutes = null, timeMode = null, dateQuery = null, partOfDay = null, notice = '' } = {}) {
@@ -2380,7 +2498,7 @@ async function sendMultiTopicAnswer(to, rawText, dateQuery) {
   ]);
 }
 
-async function handleNaturalText(to, text, name) {
+async function handleNaturalText(to, text, name, options = {}) {
   await ensureFreshCinema();
   let ctx = conversationContext(to);
 
@@ -2962,7 +3080,7 @@ async function handleNaturalText(to, text, name) {
     }
     return sendInfo(to, 'location');
   }
-  if (intent === 'home') { await clearConversationContext(to); return sendHome(to, name); }
+  if (intent === 'home') { await clearConversationContext(to); return sendHome(to, { triggerId: options.triggerId || null }); }
 
   // Fallback IA opcional (solo si el cine configuró su clave): responde
   // con datos oficiales acotados. Si no hay IA, falla o el guard la
@@ -2990,9 +3108,9 @@ async function handleNaturalText(to, text, name) {
   ]);
 }
 
-async function handleAction(to, actionId, name) {
+async function handleAction(to, actionId, name, options = {}) {
   await ensureFreshCinema();
-  if (!actionId || actionId === 'menu:home') { await clearConversationContext(to); return sendHome(to, name); }
+  if (!actionId || actionId === 'menu:home') { await clearConversationContext(to); return sendHome(to, { triggerId: options.triggerId || null }); }
   if (actionId === 'human:request') return requestHumanHandoff(to, name);
   if (actionId === 'human:return') return returnToBot(to);
   if (actionId === 'menu:showtimes') { await updateConversationContext(to,{dateKeys:[canaryDateKey(Date.now())],dateLabel:'hoy',requestedMinutes:null,timeMode:null,partOfDay:null,lastTopic:'showtimes',lastMovieKey:null}); return sendMovieList(to,{dateQuery:{dateKeys:[canaryDateKey(Date.now())],label:'hoy',explicit:false,partOfDay:null}}); }
@@ -3071,7 +3189,7 @@ async function handleAction(to, actionId, name) {
       ? `🔔 Te avisaré de cambios *reales* en las próximas sesiones de *${movie.title}*. No te avisaré porque una sesión simplemente haya empezado o terminado.`
       : `🔕 Has dejado de recibir avisos de *${movie.title}*.`);
   }
-  return sendHome(to, name);
+  return sendHome(to, { triggerId: options.triggerId || null });
 }
 
 
@@ -3458,19 +3576,19 @@ export function shouldFlushPendingAlertsForInbound(inbound = {}) {
 
 function extractInbound(value, message) {
   const name = value?.contacts?.find(contact => contact.wa_id === message.from)?.profile?.name || '';
-  let text = null;
-  let actionId = null;
-  if (message.type === 'text') text = message.text?.body || '';
-  let historyText = text;
-  if (message.type === 'interactive') {
-    actionId = message.interactive?.button_reply?.id || message.interactive?.list_reply?.id || null;
-    historyText = message.interactive?.button_reply?.title || message.interactive?.list_reply?.title || actionId || '[Opción seleccionada]';
-  }
-  if (message.type === 'button') {
-    actionId = message.button?.payload || message.button?.text || null;
-    historyText = message.button?.text || actionId || '[Botón pulsado]';
-  }
-  return { to: message.from, messageId: message.id, name, text, actionId, historyText, messageType: message.type };
+  const classified = classifyWhatsAppInbound(message);
+  return {
+    to: message.from,
+    messageId: message.id,
+    name,
+    text: classified.text,
+    actionId: classified.actionId,
+    historyText: classified.historyText,
+    messageType: message.type,
+    kind: classified.kind,
+    ignoreReason: classified.reason || '',
+    timestamp: message.timestamp
+  };
 }
 
 async function flushPendingAlerts(to) {
@@ -3529,7 +3647,7 @@ export function createInboundTextDebouncer(delayMs, handler) {
   };
 }
 const inboundTextDebouncer=createInboundTextDebouncer(config.whatsappTextDebounceMs, async inbound=>{
-  await handleNaturalText(inbound.to,inbound.text,inbound.name);
+  await handleNaturalText(inbound.to,inbound.text,inbound.name,{ triggerId: inbound.messageId || null });
   if(shouldFlushPendingAlertsForInbound(inbound)) await flushPendingAlerts(inbound.to);
 });
 
@@ -3549,6 +3667,20 @@ export async function processWhatsAppWebhook(payload) {
         console.log(`[WHATSAPP IN] ${inbound.messageType || message?.type || 'mensaje'} de ${maskPhone(inbound.to)}`);
         if (!inbound.to || await alreadyProcessed(inbound.messageId)) {
           if (inbound.to) console.log(`[WHATSAPP IN] duplicado ignorado de ${maskPhone(inbound.to)}`);
+          continue;
+        }
+        // v2.28 anti-saludos espontáneos: una re-entrega antigua de Meta
+        // (tras cambiar webhook/túnel) no se procesa ni se responde,
+        // aunque su wamid ya hubiera salido del dedupe.
+        const age = inboundAgeDecision(inbound.timestamp);
+        if (age.stale) {
+          console.warn(`[WHATSAPP IN] mensaje antiguo descartado de ${maskPhone(inbound.to)}: tipo=${inbound.messageType || '?'} antigüedad=${Math.round(age.ageMinutes)} min (límite ${config.whatsappMaxInboundAgeMinutes})`);
+          continue;
+        }
+        // Reacciones/stickers/sistema/no soportados: silencio total.
+        // Antes caían en sendHome() y saludaban sin mensaje del cliente.
+        if (inbound.kind === 'ignore') {
+          console.log(`[WHATSAPP IN] tipo ignorado sin respuesta de ${maskPhone(inbound.to)}: ${inbound.messageType || '?'} (${inbound.ignoreReason || 'ignore'})`);
           continue;
         }
         await rememberContact(inbound.to, inbound.name);
@@ -3571,7 +3703,12 @@ export async function processWhatsAppWebhook(payload) {
           } else if (handoff && ['waiting', 'active'].includes(handoff.status)) {
             await forwardInboundToStaff(inbound);
           } else if (inbound.actionId) {
-            await handleAction(inbound.to, inbound.actionId, inbound.name);
+            await handleAction(inbound.to, inbound.actionId, inbound.name, { triggerId: inbound.messageId || null });
+            botHandled = true;
+          } else if (inbound.kind === 'media') {
+            // Audio/imagen/documento sin caption: aviso educado único
+            // con cooldown, nunca el saludo genérico en bucle.
+            await sendMediaNotice(inbound.to);
             botHandled = true;
           } else if (inbound.text != null) {
             // Texto partido en varios mensajes: se agrupa 2,5 s por contacto.
@@ -3579,8 +3716,11 @@ export async function processWhatsAppWebhook(payload) {
             await inboundTextDebouncer.push(inbound.to,{...inbound},(a,b)=>({...b,text:[a.text,b.text].filter(Boolean).join('\n')}));
             botHandled = false; // el flush hace handleNaturalText + avisos
           } else {
-            await sendHome(inbound.to, inbound.name);
-            botHandled = true;
+            // Inalcanzable con la clasificación v2.28 (ignore/media/text/
+            // action cubren todo); si un tipo futuro llega aquí, silencio
+            // antes que un saludo espontáneo.
+            console.log(`[WHATSAPP IN] sin ruta de respuesta, ignorado de ${maskPhone(inbound.to)}: ${inbound.messageType || '?'}`);
+            botHandled = false;
           }
           if (botHandled && shouldFlushPendingAlertsForInbound(inbound)) {
             await flushPendingAlerts(inbound.to);

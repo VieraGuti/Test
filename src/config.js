@@ -86,6 +86,14 @@ export const config = {
   // Agrupa mensajes de texto partidos ("hola" / "quería preguntar" / …)
   // durante unos segundos antes de procesarlos como una sola consulta.
   whatsappTextDebounceMs: Math.max(0, Math.min(8000, num(process.env.WHATSAPP_TEXT_DEBOUNCE_MS, 2500))),
+  // Anti-saludos espontáneos (v2.28): Meta puede re-entregar mensajes
+  // antiguos tras cambios de webhook/túnel. Un mensaje entrante con más
+  // de X minutos de antigüedad (message.timestamp) se descarta sin
+  // responder. 0 desactiva el filtro. Cooldowns para no repetir el
+  // saludo ni el aviso de "no puedo escuchar audios" en bucle.
+  whatsappMaxInboundAgeMinutes: Math.max(0, Math.min(1440, num(process.env.WHATSAPP_MAX_INBOUND_AGE_MINUTES, 15))),
+  whatsappGreetingCooldownMinutes: Math.max(0, Math.min(1440, num(process.env.WHATSAPP_GREETING_COOLDOWN_MINUTES, 10))),
+  whatsappMediaNoticeCooldownMinutes: Math.max(0, Math.min(1440, num(process.env.WHATSAPP_MEDIA_NOTICE_COOLDOWN_MINUTES, 30))),
 
   // Preguntas tipo “¿cuándo sale X?”: primero web de Zentral y después
   // fuente externa sin claves privadas (Wikidata/MediaWiki) si aquí aún no hay fecha.
