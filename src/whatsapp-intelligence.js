@@ -22,7 +22,7 @@ const CASUAL_EXACT = new Map([
   ['kiero','quiero'],['qiero','quiero'],['kiere','quiere'],
   ['maniana','manana'],['mñn','manana'],['mnn','manana'],['mna','manana'],
   ['xfa','por favor'],['porfa','por favor'],['porfis','por favor'],
-  ['kuando','cuando'],['kndo','cuando'],['qndo','cuando'],['cuadno','cuando'],['cuanddo','cuando'],['cuandoo','cuando'],
+  ['kuanto','cuanto'],['kuanta','cuanto'],['balen','valen'],['bale','vale'],['saver','saber'],['sabes','sabes'],['kuando','cuando'],['kndo','cuando'],['qndo','cuando'],['cuadno','cuando'],['cuanddo','cuando'],['cuandoo','cuando'],
   ['kien','quien'],['kienes','quienes'],['qien','quien'],['kieness','quienes'],
   ['dnd','donde'],['dnde','donde'],['xq','porque'],['aki','aqui'],['aca','aqui'],
   ['ola','hola'],['wena','buenas'],['wenas','buenas'],['bnas','buenas'],
@@ -115,6 +115,7 @@ export function parseWhatsAppDateQuery(rawText, now=Date.now()) {
   let explicit=false;
   let source='';
   let requestedWeekday=null;
+  let invalidDate=null;
 
   const weekdayToken=[...WEEKDAYS.keys()].find(word=>new RegExp(`\\b${word}\\b`).test(t));
   if(weekdayToken) requestedWeekday={ token:weekdayToken, index:WEEKDAYS.get(weekdayToken) };
@@ -136,6 +137,7 @@ export function parseWhatsAppDateQuery(rawText, now=Date.now()) {
       let key=keyFromParts(y,Number(dm[2]),Number(dm[1]));
       if(isValidKey(key) && key<today && !dm[3]) key=keyFromParts(y+1,Number(dm[2]),Number(dm[1]));
       if(isValidKey(key)){dateKeys=[key];label=labelForKey(key);explicit=true;source='calendar';}
+      else invalidDate={day:Number(dm[1]),month:Number(dm[2]),label:`${Number(dm[1])}/${Number(dm[2])}`};
     }
   }
 
@@ -147,6 +149,7 @@ export function parseWhatsAppDateQuery(rawText, now=Date.now()) {
       let key=keyFromParts(y,MONTHS.get(named[2]),Number(named[1]));
       if(isValidKey(key) && key<today && !named[3]) key=keyFromParts(y+1,MONTHS.get(named[2]),Number(named[1]));
       if(isValidKey(key)){dateKeys=[key];label=labelForKey(key);explicit=true;source='calendar';}
+      else invalidDate={day:Number(named[1]),month:MONTHS.get(named[2]),monthName:named[2],label:`${Number(named[1])} de ${named[2]}`};
     }
   }
 
@@ -165,6 +168,7 @@ export function parseWhatsAppDateQuery(rawText, now=Date.now()) {
         key=keyFromParts(y,m,Number(wdDay[1]));
       }
       if(isValidKey(key)){dateKeys=[key];label=labelForKey(key);explicit=true;source='calendar';}
+      else if(wdDay[2]) invalidDate={day:Number(wdDay[1]),month:MONTHS.get(wdDay[2]),monthName:wdDay[2],label:`${Number(wdDay[1])} de ${wdDay[2]}`};
     }
   }
 
@@ -173,6 +177,7 @@ export function parseWhatsAppDateQuery(rawText, now=Date.now()) {
     const dayOnly=t.match(/\b(?:el|dia)\s+(\d{1,2})(?=\s|[.,;:!?]|$)/);
     if(dayOnly) {
       const day=Number(dayOnly[1]);
+      if(day>31) invalidDate={day,month:null,label:`día ${day}`};
       const current=keyParts(today);
       let y=current.y,m=current.m;
       let key=keyFromParts(y,m,day);
@@ -212,7 +217,7 @@ export function parseWhatsAppDateQuery(rawText, now=Date.now()) {
     }
   }
 
-  return { dateKeys, label, explicit, partOfDay, weekdayMismatch };
+  return { dateKeys, label, explicit: explicit || Boolean(invalidDate), partOfDay, weekdayMismatch, invalidDate };
 }
 
 export function ticketDayPricingRule(dateKey, requestedMinutes=null, rawText='') {
@@ -268,9 +273,9 @@ export function smartIntent(rawText) {
   if(/\b(?:comida de fuera|comida del exterior|llevar comida|entrar con comida|meter comida|traer comida|bebida de fuera|llevar bebida|traer bebida|meter bebida|dejan traer comida|puedo llevar bebida)\b/.test(t))return'outside_food';
   if(!/\bcumple/.test(t) && /\b(?:grupo|grupos|colegio|colegios|instituto|excursion|excursión|empresa|evento privado|alquilar sala|reservar sala)\b/.test(t))return'groups';
   if(/\b(?:reclamacion|reclamación|queja|hoja de reclamaciones|quiero reclamar|quiero quejarme|poner una queja|mal servicio)\b/.test(t))return'complaint';
-  if(/\b(?:queda sitio|quedan entradas|hay sitio|hay entradas|aforo|ocupacion|ocupación|butacas libres|asientos libres|entradas disponibles|esta llena|está llena|esta completo|está completo|cuanta gente cabe|cuánta gente cabe|capacidad de la sala)\b/.test(t))return'occupancy';
+  if(/\b(?:queda sitio|quedan entradas|hay sitio|hay entradas|aforo|ocupacion|ocupación|butacas libres|asientos libres|entradas disponibles|esta llena|está llena|esta completo|está completo|agotada|agotado|agotadas|sin entradas|no quedan entradas|cuanta gente cabe|cuánta gente cabe|capacidad de la sala)\b/.test(t))return'occupancy';
   if(/\b(?:idioma|idiomas|vose|version original|versión original|original|subtitulos|subtítulos|subtitulada|doblada|doblaje|castellano|espanol|español|en ingles|en inglés|en aleman|en alemán|en frances|en francés)\b/.test(t))return'language';
-  if(/^(gracias|muchas gracias|perfecto gracias|genial gracias|vale gracias)$/.test(t))return'thanks';
+  if(/^(gracias|muchas gracias|perfecto gracias|genial gracias|vale gracias)(,? eso es todo|,? nada mas)?$/.test(t))return'thanks';
   if(/^(adios|hasta luego|nos vemos|chao|bye)$/.test(t))return'goodbye';
   if(has('que puedes hacer','qué puedes hacer','que sabes hacer','ayuda','opciones','menu','menú'))return'capabilities';
   if(has('en directo','ahora mismo','que estan poniendo','que están poniendo','que ponen ahora','proyectando ahora','que hay ahora','qué hay ahora','que esta puesto','qué está puesto','que peli esta ahora','qué peli está ahora'))return'live';
@@ -288,7 +293,7 @@ export function smartIntent(rawText) {
   if(has('combo','combos'))return'combos';
   if(/(?:estudiant|pension|jubil|menor de 7|entrada normal|cotufa|palomita|refresco|monster|nestea|aquarius|powerade|appletiser|clipper|toblerone|twix|snickers|doritos|takis|pringles|agua)/.test(t))return'prices';
   if(/^\s*(?:vale|ok|okay|perfecto|genial|de acuerdo|entendido|listo)\s*[!.]?\s*$/.test(t))return'acknowledgement';
-  if(/\b(?:precio|precios|cuanto cuesta|cuánto cuesta|cuanto sale|cuánto sale|cuanto es|cuánto es|a cuanto|a cuánto|que cuesta|qué cuesta|que vale|qué vale|cuanto vale|cuánto vale|cuesta|tarifa|coste|costar)\b/.test(t))return'prices';
+  if(/\b(?:precio|precios|cuanto cuesta|cuánto cuesta|cuanto sale|cuánto sale|cuanto es|cuánto es|a cuanto|a cuánto|que cuesta|qué cuesta|que vale|qué vale|cuanto vale|cuánto vale|cuanto valen|cuesta|cuestan|tarifa|coste|costar)\b/.test(t))return'prices';
   if(/\b(?:a que hora|a qué hora|que hora tiene|qué hora tiene|que horas hay|qué horas hay|pases|pase de|funciones)\b/.test(t))return'showtimes';
   if(/\b(?:cartelera|pelis|peliculas|películas|sesiones|sesion|horarios|que hay|qué hay|que ponen|qué ponen|hoy|manana|mañana|pasado mañana|pasado manana|lunes|martes|miercoles|miércoles|jueves|viernes|sabado|sábado|domingo|finde|fin de semana)\b/.test(t))return'showtimes';
   if(/^(hola+|buenas+|buenos dias|buenas tardes|buenas noches|hey|ey|holi|que tal|qué tal|saludos|buen dia)/.test(t))return'home';
@@ -378,7 +383,7 @@ function numberNear(t,nouns) {
 export function parsePeopleQuote(rawText) {
   const t=normalizeCasualQuery(rawText);
   let adults=numberNear(t,['adulto','adultos','adulta','adultas']);
-  const children=numberNear(t,['nino','ninos','nina','ninas','peque','peques']);
+  const children=numberNear(t,['nino','ninos','nina','ninas','peque','peques','nieto','nietos','nieta','nietas']);
   if(adults===undefined) {
     const people=numberNear(t,['persona','personas']);
     if(people!==undefined) adults=people;
@@ -406,6 +411,7 @@ export function parsePeopleQuote(rawText) {
   for(const m of t.matchAll(new RegExp(`\\b(${nPat})\\s+(?:adultos?\\s+)?(?:estudiantes?|pensionistas?|jubilados?|mayores? de 60)\\b`,'g'))) {
     discountedAdults+=numberValue(m[1])||0;
   }
+  if(!discountedAdults && /\b(?:soy|yo soy)\s+(?:pensionista|jubilad[oa]|estudiante)\b/.test(t)) discountedAdults=1;
   if(adults===undefined && discountedAdults>0) adults=discountedAdults;
   return { adults, children, ages, discountedAdults };
 }
@@ -466,6 +472,16 @@ export function parseAges(rawText) {
   }
   const numeric=[...t.matchAll(/\b(\d{1,2})\b/g)].map(m=>Number(m[1])).filter(n=>n>=0&&n<=17);
   return [...new Set([...numeric,...wordAges])];
+}
+
+/** Cuenta alumnos + profesores por separado: 62 alumnos y 4 profesoras = 66. */
+export function parseGroupCounts(rawText) {
+  const t=normalizeCasualQuery(rawText);
+  const students=numberNear(t,['alumno','alumnos','alumna','alumnas','alumnado','estudiante','estudiantes']);
+  const teachers=numberNear(t,['profesor','profesores','profesora','profesoras','profes','maestro','maestros','maestra','maestras','docente','docentes','monitor','monitores']);
+  const people=numberNear(t,['persona','personas']);
+  const total=(students||0)+(teachers||0);
+  return { students:students||0, teachers:teachers||0, total: total>0?total:(people||0) };
 }
 
 /**

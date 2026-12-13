@@ -42,8 +42,10 @@
     },
     "accessibility": {
       "wheelchairSpacesPerRoom": 2,
+      "wheelchairRow": 1,
       "companionFree": false,
-      "note": "Dos espacios para sillas de ruedas en todas las salas; el acompañante no entra gratis."
+      "entrance": "por detrás de la entrada del hotel",
+      "note": "Dos espacios para sillas de ruedas en todas las salas, fila 1; el acompañante paga. Entrada accesible por detrás de la entrada del hotel (Angel 2026-12-13)."
     },
     "cancellations": {
       "boxOffice": "Si las entradas se compraron en taquilla, la cancelación/cambio se hace en taquilla.",
@@ -53,7 +55,9 @@
       "minChildren": 7,
       "leadTimeDays": 7,
       "depositEur": 50,
-      "depositWhere": "venir a pagar la reserva al cine"
+      "depositWhere": "venir a pagar la reserva al cine",
+      "outsideCakeAllowed": true,
+      "note": "Tarta de fuera SÍ permitida (Angel 2026-12-13). Decoración/globos y alergias: confirmar con personal al reservar, no inventar."
     },
     "tone": "usted siempre; somos una empresa seria",
     "paymentMethods": {
@@ -417,6 +421,7 @@
     "playroom": false,
     "gamingEvents": false,
     "threeD": false,
-    "parkingHoursFreeWithTicket": 3
+    "parkingHoursFreeWithTicket": 3,
+    "pool": false
   }
 }

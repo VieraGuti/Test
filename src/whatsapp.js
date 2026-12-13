@@ -9,13 +9,15 @@ import { getStore, mutate } from './store.js';
 import { formatDateTime, money, normalizeText, truncate } from './utils.js';
 import { NAMES } from './setup.js';
 import { nextTicketNumber, ticketLabel, writeTranscript, archiveTranscriptRecord, createTranscriptShare, transcriptShareUrl, readTranscriptShare, setTranscriptPublicOrigin } from './transcripts.js';
-import { parseWhatsAppDateQuery, parseWhatsAppTimeQuery, minutesInPartOfDay, isContextualFollowup, parsePeopleQuote, parseBirthdayChildren, movieInfoQuestion, sessionOrderQuestion, parseRequestedMinutes, parseAges, ticketDayPricingRule, weekdayNameForDateKey, ordinalChoice } from './whatsapp-intelligence.js';
+import { parseWhatsAppDateQuery, parseWhatsAppTimeQuery, minutesInPartOfDay, isContextualFollowup, parsePeopleQuote, parseBirthdayChildren, movieInfoQuestion, sessionOrderQuestion, parseRequestedMinutes, parseAges, ticketDayPricingRule, weekdayNameForDateKey, ordinalChoice, parseGroupCounts, normalizeCasualQuery } from './whatsapp-intelligence.js';
 import { analyzeCustomerTone, buildTurnDecision, mergeStructuredMemory, buildHandoffCase, goalFromIntent, gapClusterSignature, extractCaseFacts } from './brain.js';
 import { validateCinemaResponse } from './response-guard.js';
 import { BIRTHDAY_POLICY, birthdayPackNumber, birthdayQuestionKind, birthdayQuestionKinds, isBirthdayFollowup, birthdayOverviewText, birthdayPackOptionsText, birthdayPolicyAnswer, mergeBirthdayPlan, birthdayPlanPrompt, birthdayQuoteForPlan, birthdayReplyKind, birthdayPlanReady, birthdayHandoffSummary, isBirthdayKidFriendly, rankBirthdayMovieEntries, evaluateBirthdayWatch, birthdayWatchKey } from './birthday.js';
 import { extractReleaseTitle, looksLikeReleaseQuestion, looksLikeBareMovieTitle } from './movie-release.js';
 import { analyzeConversationTurn, resolveReleaseConversation, resolveSelectedReleaseCandidate, detectMovieKnowledgeQuestions, resolveMovieKnowledge, resolveSelectedMovieKnowledgeCandidate } from './assistant/index.js';
 import { askZentralAi } from './assistant/llm.js';
+import { detectAllergy, allergyAnswer, lostPropertyAnswer, complaintAnswer, babyAnswer, reserveWithoutPayingAnswer, giftCardAnswer, barClosingAnswer, adultBirthdayAnswer, emojiBirthdayAnswer, insultPriceAnswer, closingThanksAnswer, genreCorrection, exitTimeQuestion, exitTimeAnswer, friendsGroupAnswer, familiaNumerosaNote, soldOutAdvice } from './qa-round2.js';
+export { detectAllergy, allergyAnswer, parseLostProperty, lostPropertyAnswer, complaintAnswer, babyAnswer, reserveWithoutPayingAnswer, giftCardAnswer, barClosingAnswer, adultBirthdayAnswer, emojiBirthdayAnswer, insultPriceAnswer, closingThanksAnswer, genreCorrection, exitTimeQuestion, exitTimeAnswer, friendsGroupAnswer, familiaNumerosaNote } from './qa-round2.js';
 export { parseAges, parsePartyRequest } from './whatsapp-intelligence.js';
 
 let server = null;
@@ -126,8 +128,51 @@ export function summarizeWebhookStatuses(payload) {
   return out;
 }
 
+/** Quita párrafos repetidos dentro de una misma respuesta (QA 2026-12-13). */
+export function dedupeParagraphs(text) {
+  const seen=new Set(); const out=[];
+  for(const para of String(text??'').split(/\n{2,}/)) {
+    const key=normalizeText(para).replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+    if(key && seen.has(key)) continue;
+    if(key) seen.add(key);
+    out.push(para);
+  }
+  return out.join('\n\n');
+}
+
+/** Comandos que salen de cualquier flujo activo y vuelven al menú. */
+export function isFlowExitCommand(rawText='') {
+  const t=normalizeCasualQuery(rawText).replace(/[!?.,;:]+$/g,'').trim();
+  return /^(?:menu|menú|cancelar|cancela|salir|empezar de nuevo|empezar otra vez|otra cosa|cambiar de tema|cambio de tema|olvida(?:lo)?|olvida el cumpleanos|olvida el cumpleaños|deja el cumpleanos|dejalo|déjalo|no quiero cumpleanos|no quiero el cumpleanos|ya no quiero cumpleanos)$/.test(t)
+    || /\b(?:olvida|deja|dejad|cancela|cancelar)\b.{0,20}\bcumple/.test(t)
+    || /\bcambiar de tema\b/.test(t);
+}
+
+/** Inglés claro: al menos dos marcadores o una frase típica completa. */
+export function looksEnglish(rawText='') {
+  const t=normalizeText(rawText);
+  if(/\b(?:do you have|how much|what time|last showing|in english|with subtitles|tickets for|movies in english)\b/.test(t)) return true;
+  const hits=(t.match(/\b(?:hi|hello|please|thanks|thank you|movie|movies|tickets?|showing|showtimes?|subtitles?|english|tonight|today|tomorrow|adults?|children|price|cost|where|when|what|how|have|with|for)\b/g)||[]).length;
+  const spanish=/\b(?:hola|gracias|pelicula|peliculas|entradas?|quiero|cuanto|donde|cuando|tienen|teneis|hay)\b/.test(t);
+  return hits>=3 && !spanish;
+}
+
+/**
+ * Cambio de tema fuerte: una intención clara ajena al cumpleaños activo.
+ * Sin esto, el flujo cumpleaños secuestraba la conversación entre personas.
+ */
+export function isStrongTopicChange(rawText='', intent='unknown') {
+  const t=normalizeCasualQuery(rawText);
+  if(/\bcumple/.test(t)) return false;
+  if(['groups','purchase_issue','refund','accessibility','complaint','lost_property','human','language','location','parking','hours','payment_methods','outside_food','seat_layout'].includes(intent)) return true;
+  if(/\b(?:colegio|alumnos|profesora|profesor|instituto|silla de ruedas|piscina|perro|localizador|se me cobro|me cobraron|donde estais|parking|aparcamiento|ultima sesion|esta abierto|taquilla)\b/.test(t)) return true;
+  if(looksEnglish(rawText)) return true;
+  if(intent==='recommendation' && /\b(?:pareja|nada de miedo|algo mas corto|esta noche|para reir)\b/.test(t)) return true;
+  return false;
+}
+
 function guardedResponseText(text) {
-  const raw = String(text ?? '');
+  const raw = dedupeParagraphs(String(text ?? ''));
   const check = validateCinemaResponse(raw, cinemaConfig());
   if (check.ok) return raw;
   console.warn('[WHATSAPP RESPONSE GUARD]', check.violations, truncate(raw, 300));
@@ -711,7 +756,11 @@ async function sendMovieList(to, { requestedMinutes = null, timeMode = null, dat
   if (!movies.length) {
     const when = queryLabel({ dateKeys, label: parsed.label, requestedMinutes, timeMode, partOfDay: effectivePart });
     const next = (live.sessions || []).filter(s => new Date(s.startAt).getTime() > now).sort((a,b)=>new Date(a.startAt)-new Date(b.startAt))[0];
-    const nextHint = next ? `\n\nLa siguiente sesión verificada que veo es *${shortDate(next.startAt)} a las ${shortTime(next.startAt)}*.` : '';
+    const loadedKeys=[...new Set((live.sessions||[]).map(x=>canaryDateKey(x.startAt)))].sort();
+    const beyondLoaded=loadedKeys.length && dateKeys.some(k=>k>loadedKeys[loadedKeys.length-1]);
+    const nextHint = beyondLoaded
+      ? '\n\nEse día todavía no tiene la cartelera publicada (suele salir 1-2 semanas antes). Si quiere, le aviso en cuanto se publique.'
+      : next ? `\n\nLa siguiente sesión verificada que veo es *${shortDate(next.startAt)} a las ${shortTime(next.startAt)}*.` : '';
     return sendWhatsAppButtons(to, `No me sale ninguna sesión *${when}*.${nextHint}`, [
       { id: 'menu:allmovies', title: '🎬 Ver películas' },
       { id: 'menu:live', title: '🟢 En directo' },
@@ -1106,6 +1155,13 @@ function specificServiceAnswer(rawText) {
   if(/\b3d\b|sesiones 3d|peliculas 3d/.test(t)) {
     return '🎬 Actualmente no hay sesiones 3D en Zentral Center.';
   }
+  if(/\bpiscina\b/.test(t)) {
+    return 'No, no tenemos piscina; somos un cine. Puedo ayudarle con la cartelera, precios o cumpleaños.';
+  }
+  if(/\b(?:perro|mascota|gato)\b/.test(t)) {
+    if(/guia|guía|asistencia|lazarillo/.test(t)) return 'Para perros guía o de asistencia, mejor se lo confirma directamente el personal para que le indiquen el acceso. Le paso con ellos si quiere.';
+    return 'No me consta que se pueda entrar con mascotas a las salas. Si es un perro guía o de asistencia, se lo confirma el personal.';
+  }
   if(/gaming|videojuegos|eventos gaming/.test(t)) {
     return '🎮 Actualmente Zentral Center no ofrece actividades de gaming ni eventos de videojuegos.';
   }
@@ -1128,7 +1184,7 @@ function roomCapacityAnswer(rawText) {
       ? `🏛️ La *Sala ${match[1]}* tiene una capacidad configurada de *${capacity} personas*.`
       : `No tengo el aforo de la Sala ${match[1]} verificado ahora mismo.`;
   }
-  if(/cuanta gente cabe|cuánta gente cabe|capacidad de la sala|aforo de las salas/.test(t)) {
+  if(/cuanta gente cabe|cuánta gente cabe|capacidad de la sala|aforo de las salas|caben todos|cabe todo el grupo/.test(t)) {
     const lines=Object.entries(rooms).map(([room,capacity])=>`• Sala ${room}: ${capacity} personas`);
     return lines.length?`🏛️ *Capacidad de las salas*\n${lines.join('\n')}`:'No tengo el aforo de las salas verificado ahora mismo.';
   }
@@ -1137,7 +1193,7 @@ function roomCapacityAnswer(rawText) {
 
 function unknownPolicyAnswer(kind) {
   const answers={
-    accessibility:'♿ Todas nuestras salas tienen *2 espacios para sillas de ruedas*. El acompañante paga su entrada normal. Si quiere, le confirmo la disponibilidad de esos espacios para una sesión concreta.',
+    accessibility:'♿ Todas nuestras salas tienen *2 espacios para sillas de ruedas*, en la *fila 1* (la más cercana a la pantalla). El acompañante paga su entrada normal.\n\n🚪 La entrada accesible es *por detrás de la entrada del hotel*.',
     payment_methods:'💳 Aceptamos *tarjeta y efectivo* en taquilla y en el bar.',
     outside_food:'🍿 Por norma de la casa no se entra con comida o bebida de fuera; tenemos bar con palomitas, refrescos y combos. Si es por una necesidad especial (alergias, comida de bebé), se lo confirma directamente el personal.',
     groups:'👥 Para grupos, colegios, empresas o reservas especiales necesitamos que el personal confirme disponibilidad y condiciones. Puedo avisarles desde aquí.',
@@ -1249,28 +1305,31 @@ function calculateTicketQuote(rawText, previous = null, options = {}) {
   const adults=q.adults||0, children=q.children||0, discounted=Math.min(q.discountedAdults||0,adults);
   const normalAdults=adults-discounted;
   const ages=(q.ages||[]).slice(0,children);
-  const childReduced=ages.filter(age=>age<7).length;
-  const childNormal=children-childReduced;
+  const childFree=ages.filter(age=>age<=3).length;
+  const childReduced=ages.filter(age=>age>3&&age<7).length;
+  const childNormal=children-childFree-childReduced;
   let total=0; const lines=[];
   if(normalAdults){const v=normalAdults*normal;total+=v;lines.push(`• ${normalAdults} adulto${normalAdults===1?'':'s'} × ${money(normal)} = ${money(v)}`);}
   if(discounted){const v=discounted*reduced;total+=v;lines.push(`• ${discounted} adulto${discounted===1?'':'s'} con tarifa reducida × ${money(reduced)} = ${money(v)}`);}
+  if(childFree){lines.push(`• ${childFree} niño${childFree===1?'':'s'} de 3 años o menos × ${money(0)} = ${money(0)} (gratis)`);}
   if(childReduced){const v=childReduced*reduced;total+=v;lines.push(`• ${childReduced} menor${childReduced===1?'':'es'} de 7 × ${money(reduced)} = ${money(v)}`);}
   if(childNormal){const v=childNormal*normal;total+=v;lines.push(`• ${childNormal} niño${childNormal===1?'':'s'} de 7+ × ${money(normal)} = ${money(v)}`);}
 
   return { pending:null, missingAges:false, total, lines, rule, dateKey, quote:q, prices:{normal,reduced} };
 }
 
-function ticketQuoteAnswer(rawText, previous = null, options = {}) {
+export function ticketQuoteAnswer(rawText, previous = null, options = {}) {
   const data=calculateTicketQuote(rawText,previous,options);
   if(!data)return null;
   if(data.missingAges) {
     const q=data.pending;
-    return { pending:q, data, text:`Me falta la edad de ${q.children===1?'ese niño':'los niños'} para calcularlo bien. Puedes responder solo con la edad, por ejemplo: “5” o “5 y 8”.` };
+    const known=q.discountedAdults?` Su entrada con tarifa reducida serían *${money(5)}* (enseñando el DNI si es pensionista).`:'';
+    return { pending:q, data, text:`Me falta la edad de ${q.children===1?'ese niño':'los niños'} para calcularlo bien: con 3 años o menos no pagan y hasta los 7 pagan 5,00 €.${known} Puede responder solo con las edades, por ejemplo: “5” o “5 y 8”, y le doy el total.` };
   }
   const tariffLine=data.dateKey
     ? `\n📅 *Tarifa aplicada:* ${data.rule.reason}${data.rule.kind==='audience'?' · excepto festivos':''}.`
     : '\n📅 *Tarifa aplicada:* entrada normal (si me dices el día y la hora, aplico automáticamente Día del Espectador o matinal cuando corresponda).';
-  return { pending:null, data, text:`🎟️ *Cálculo de entradas*\n${data.lines.join('\n')}\n\n*Total: ${money(data.total)}*${tariffLine}\nLas tarifas de estudiante/pensionista/menor de 7 se mantienen en 5,00 €.` };
+  return { pending:null, data, text:`🎟️ *Cálculo de entradas*\n${data.lines.join('\n')}\n\n*Total: ${money(data.total)}*${tariffLine}\nLas tarifas de estudiante/pensionista/menor de 7 se mantienen en 5,00 €.${familiaNumerosaNote(rawText)}` };
 }
 
 function parseComboSelections(rawText) {
@@ -1311,7 +1370,12 @@ async function sendVisitPlan(to, rawText, {movie=null,dateQuery=null,requestedMi
   }
 
   const comboSelections=parseComboSelections(rawText);
-  const barTotal=comboSelections.reduce((sum,row)=>sum+row.total,0);
+  let popcornLine=null;
+  if(!comboSelections.length && /\b(?:palomitas|cotufas)\b/.test(normalizeText(rawText))){
+    const small=(products().popcorn||[])[0];
+    if(small) popcornLine={label:small.label,price:Number(small.price)};
+  }
+  const barTotal=comboSelections.reduce((sum,row)=>sum+row.total,0)+(popcornLine?popcornLine.price:0);
   const grandTotal=quote.total+barTotal;
   const keys=dateQuery?.dateKeys?.length?dateQuery.dateKeys:[canaryDateKey(Date.now())];
   let session=null;
@@ -1329,10 +1393,12 @@ async function sendVisitPlan(to, rawText, {movie=null,dateQuery=null,requestedMi
   else if(dateQuery?.label) lines.push(`📅 ${dateQuery.label}`);
   lines.push(`🎟️ Entradas: *${money(quote.total)}*`);
   for(const row of comboSelections) lines.push(`🍿 ${row.quantity} × ${row.combo.name}: *${money(row.total)}*`);
-  if(comboSelections.length) lines.push(`💶 Total estimado: *${money(grandTotal)}*`);
+  if(popcornLine) lines.push(`🍿 ${popcornLine.label} (para compartir): *${money(popcornLine.price)}*`);
+  if(comboSelections.length||popcornLine) lines.push(`💶 Total estimado: *${money(grandTotal)}*`);
   else lines.push(`💶 Total entradas: *${money(grandTotal)}*`);
   lines.push(`\n${quote.rule?.reason||'Entrada normal'}.`);
-  if(!comboSelections.length) lines.push('Si me dice “+ Combo 1”, “2 Combo 3”, etc., también le calculo el bar.');
+  if(!comboSelections.length&&!popcornLine) lines.push('Si me dice “+ Combo 1”, “2 Combo 3”, etc., también le calculo el bar.');
+  if(popcornLine) lines.push('Si quiere otro tamaño de palomitas o un combo, dígame cuál y se lo recalculo.');
 
   await updateConversationContext(to,{pendingQuote:null,pendingVisitPlan:null,lastTopic:'visit_plan',lastMovieKey:movie?.key||ctx.lastMovieKey||null});
   const buttons=[];
@@ -1375,7 +1441,7 @@ async function sendMovieComparison(to, rawText, dateQuery=null) {
     rows.sort((a,b)=>a.end-b.end);
     if(!rows.length)return sendWhatsAppText(to,'No tengo suficientes sesiones y duraciones verificadas para calcular cuál termina antes.');
     const top=rows.slice(0,5);
-    return sendWhatsAppText(to,`🕒 *Las que terminan antes*\n${top.map((x,i)=>`${i+1}. ${x.movie.title} · ${shortTime(x.session.startAt)} → ${shortTime(x.end)} aprox.`).join('\n')}\n\nLa hora de fin es aproximada y no incluye posibles anuncios previos.`);
+    return sendWhatsAppText(to,`🕒 *Las que terminan antes*\n${top.map((x,i)=>`${i+1}. ${x.movie.title} · ${shortTime(x.session.startAt)} → ${shortTime(x.end)} aprox.`).join('\n')}\n\nLa hora de fin es una estimación de la película; sume unos 15 min de anuncios previos para calcular la salida real.`);
   }
   return sendWhatsAppText(to,'Puedo comparar por duración o por hora aproximada de finalización. Por ejemplo: “¿cuál dura menos?” o “¿cuál termina antes hoy?”.');
 }
@@ -1660,8 +1726,13 @@ async function sendBirthdayConversation(to, rawText, {
   const bareNumberMatch = String(rawText || '').trim().match(/^(\d{1,3})$/);
   const bareNumber = bareNumberMatch ? Number(bareNumberMatch[1]) : null;
 
-  let children = parseBirthdayChildren(rawText) ?? people.children;
-  let pack = birthdayPackNumber(rawText);
+  const earlyKinds = birthdayQuestionKinds(rawText);
+  // Preguntas laterales (tarta, alergia, decoración, señal) no deben
+  // reinterpretarse como datos del plan: "una niña es celíaca" no son 1 niño.
+  const sideQuestion = earlyKinds.some(k=>['cake','decoration','allergy','deposit','how_to_book'].includes(k))
+    && !/\b(?:somos|serian|serían|en total|al final vienen|vienen solo)\b/.test(normalizeText(rawText));
+  let children = sideQuestion ? undefined : (parseBirthdayChildren(rawText) ?? people.children);
+  let pack = sideQuestion ? undefined : birthdayPackNumber(rawText);
 
   // Una respuesta "34" dentro de un cumpleaños no es una película ni un estreno.
   // Primero completa el número de niños; si ya lo sabemos, 1/2/3 puede elegir pack.
@@ -1672,7 +1743,7 @@ async function sendBirthdayConversation(to, rawText, {
     else if (bareNumber >= 1 && bareNumber <= 3) pack = bareNumber;
   }
 
-  const adults = people.adults;
+  const adults = sideQuestion ? undefined : people.adults;
   const explicitDate = dateQuery?.dateKeys?.length ? dateQuery : null;
 
   let plan = mergeBirthdayPlan(ctx.birthdayPlan || {}, {
@@ -1720,7 +1791,10 @@ async function sendBirthdayConversation(to, rawText, {
   }
   const direct = birthdayPolicyAnswer(kind, c);
 
-  const multiPolicyKinds = kinds.filter(k => ['maximum','minimum','adults','playground','meal_timing','meal','venue','same_price_days','pickup'].includes(k));
+  const multiPolicyKinds = kinds.filter(k => ['maximum','minimum','adults','playground','meal_timing','meal','venue','same_price_days','pickup','cake','decoration','allergy','deposit','how_to_book'].includes(k));
+  if (multiPolicyKinds.includes('meal_timing') && multiPolicyKinds.includes('meal')) {
+    multiPolicyKinds.splice(multiPolicyKinds.indexOf('meal'),1);
+  }
   if (multiPolicyKinds.length > 1) {
     const answers = [];
     for (const policyKind of multiPolicyKinds) {
@@ -1728,8 +1802,8 @@ async function sendBirthdayConversation(to, rawText, {
       if (answer && !answers.includes(answer)) answers.push(answer);
     }
     const body = answers.join('\n\n');
-    if (multiPolicyKinds.includes('pickup')) {
-      return sendWhatsAppButtons(to, body, [{ id:'human:request', title:'👤 Confirmar horario' }], { footer:'' });
+    if (multiPolicyKinds.some(k=>['pickup','allergy','decoration'].includes(k))) {
+      return sendWhatsAppButtons(to, body, [{ id:'human:request', title:'👤 Preguntar al personal' }], { footer:'' });
     }
     return sendWhatsAppText(to, body);
   }
@@ -1756,9 +1830,9 @@ async function sendBirthdayConversation(to, rawText, {
   }
 
   if (direct && kind !== 'pricing') {
-    if (kind === 'pickup') {
+    if (['pickup','allergy','decoration'].includes(kind)) {
       return sendWhatsAppButtons(to, direct, [
-        { id: 'human:request', title: '👤 Confirmar horario' }
+        { id: 'human:request', title: '👤 Preguntar al personal' }
       ], { footer: '' });
     }
     return sendWhatsAppText(to, direct);
@@ -1812,7 +1886,7 @@ async function sendBirthdayConversation(to, rawText, {
 
   if (kind === 'schedule') {
     if (!plan.movieKey) {
-      return sendWhatsAppText(to, 'Claro. ¿Qué película os gustaría ver?');
+      return sendWhatsAppText(to, 'Claro. ¿Qué película les gustaría ver?');
     }
     if (!plan.dateKeys?.length) {
       return sendWhatsAppText(to, `¿Para qué fecha sería el cumpleaños de *${plan.movieTitle || 'esa película'}*?`);
@@ -1852,7 +1926,7 @@ async function sendBirthdayConversation(to, rawText, {
       const quote = birthdayQuoteForPlan(plan, c);
       return sendWhatsAppText(
         to,
-        `${quote}\n\nLos packs mantienen ese precio todos los días; los adultos van aparte.`
+        `${quote}\n\nLos packs mantienen ese precio todos los días.`
       );
     }
     return sendWhatsAppText(to, birthdayOverviewText(c));
@@ -1868,7 +1942,7 @@ async function sendBirthdayConversation(to, rawText, {
       return sendWhatsAppText(to, `Perfecto. Tengo esto apuntado:
 ${summary}
 
-Para dejarlo reservado necesitamos que el personal confirme disponibilidad. Responde *sí* y les paso la solicitud.`);
+Para dejarlo reservado necesitamos que el personal confirme disponibilidad. Responda *sí* y les paso la solicitud.`);
     }
   }
   if (replyKind === 'decline' || replyKind === 'change') {
@@ -1897,7 +1971,7 @@ Para dejarlo reservado necesitamos que el personal confirme disponibilidad. Resp
     if (Number.isFinite(plan.pack)) {
       const quote = birthdayQuoteForPlan(plan, c);
       if (quote && Number.isFinite(plan.children)) extra.push(quote);
-      else extra.push(`Habéis elegido *${birthdayPackName(plan)}*.`);
+      else extra.push(`Han elegido *${birthdayPackName(plan)}*.`);
     }
 
     if (!prompt && birthdayPlanReady(plan)) {
@@ -1985,7 +2059,11 @@ async function sendOpeningAnswer(to, dateQuery = null) {
  */
 async function sendGroupLead(to, name, rawText, { movie = null, dateQuery = null, confidence = null } = {}) {
   const t = normalizeText(rawText);
-  const count = Number(t.match(/\b(\d{1,3})\s*(?:alumnos|alumnas|alumnado|personas|ninos|niños|estudiantes)\b/)?.[1]) || null;
+  const groupCounts = parseGroupCounts(rawText);
+  const isCompany = /\b(?:empresa|sala entera|alquiler|alquilar|evento privado|corporativ\w*)\b/.test(t);
+  const isSchool = /\b(?:alumnos|alumnas|colegio|instituto|escuela|profesor\w*|maestr\w*)\b/.test(t);
+  const bareCount = Number(t.match(/\b(\d{2,3})\b/)?.[1]) || null;
+  const count = groupCounts.total || (isCompany ? bareCount : null);
   const wantsMorning = /\b(?:manana|mañana|horario de manana|horario de mañana)\b/.test(t);
   const wantsVO = /\b(?:vo|vose|version original|versión original|en ingles|en inglés)\b/.test(t);
   const asksPrice = /\b(?:precio|cuanto|cuánto|cuesta|vale)\b/.test(t);
@@ -1994,7 +2072,7 @@ async function sendGroupLead(to, name, rawText, { movie = null, dateQuery = null
   const maxRoom = capacities.length ? Math.max(...capacities) : null;
 
   const known = [
-    count ? `*${count} personas*` : '',
+    count ? (groupCounts.teachers ? `*${count} personas* (${groupCounts.students} alumnos + ${groupCounts.teachers} profesores)` : `*${count} personas*`) : '',
     dateQuery?.dateKeys?.length ? `fecha: *${shortDate(`${dateQuery.dateKeys[0]}T12:00:00Z`)}*` : '',
     movie ? `película: *${movie.title}*${movie.duration ? ` (${movie.duration})` : ''}` : '',
     wantsMorning ? 'en *horario de mañana*' : '',
@@ -2002,21 +2080,28 @@ async function sendGroupLead(to, name, rawText, { movie = null, dateQuery = null
   ].filter(Boolean);
 
   const lines = [
-    '👥 ¡Claro! Los grupos y colegios los coordina directamente el encargado del cine para confirmar sala, horario y precio de grupo.',
-    known.length ? `Te dejo la solicitud recogida: ${known.join(' · ')}.` : 'Te dejo la solicitud recogida.'
+    isCompany
+      ? '👥 ¡Claro! El alquiler de sala para empresas lo coordina directamente el encargado del cine para confirmar sala, horario y presupuesto.'
+      : '👥 ¡Claro! Los grupos y colegios los coordina directamente el encargado del cine para confirmar sala, horario y precio de grupo.',
+    known.length ? `Le dejo la solicitud recogida: ${known.join(' · ')}.` : 'Le dejo la solicitud recogida.'
   ];
   if (count && maxRoom) {
     lines.push(count <= maxRoom
-      ? `Nuestra sala más grande tiene *${maxRoom} butacas*, así que el grupo cabe en una sola sala si hay disponibilidad ese día.`
+      ? `Nuestra sala más grande tiene *${maxRoom} butacas*, así que *caben todos en una sola sala* si hay disponibilidad ese día.`
       : `Ojo: nuestra sala más grande tiene *${maxRoom} butacas*, así que habría que repartir el grupo o buscar la mejor opción con el encargado.`);
   }
-  if (movie?.duration) lines.push(`La película dura *${movie.duration}*, para que podáis calcular la salida.`);
+  if (movie?.duration) lines.push(`La película dura *${movie.duration}*, para que puedan calcular la salida; conviene estar en el cine unos 15-20 minutos antes de la sesión.`);
   if (wantsMorning) lines.push('Las sesiones de mañana para colegios se organizan a medida, no salen en la cartelera normal.');
+  if (!movie && isSchool) lines.push('Para confirmarle duración y hora de llegada necesito saber *qué película y qué fecha* tienen en mente; déjelo escrito por aquí y se lo revisa el personal.');
+  if (isCompany && !dateQuery?.dateKeys?.length) lines.push('¿Para *qué fecha* sería? Si es un jueves concreto, dígame cuál y se lo dejo recogido.');
+  else if (isCompany && dateQuery?.dateKeys?.length && /\bun jueves\b|\bjueves\b/.test(t) && !/\b\d{1,2}[\/-]\d{1,2}\b|\bde (?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/.test(t)) lines.push(`¿Sería el *jueves ${shortDate(`${dateQuery.dateKeys[0]}T12:00:00Z`)}*? Confírmeme la fecha exacta por aquí para no reservar el día equivocado.`);
   if (wantsVO) lines.push('Eso sí: no ofrecemos versión original; todas nuestras películas son *en español*.');
   const groupsPolicy = cinemaConfig()?.business?.groups || {};
-  if (groupsPolicy.pricePerPerson) {
+  if (groupsPolicy.pricePerPerson && isCompany) {
+    lines.push(`La tarifa de *${groupsPolicy.pricePerPerson}€ por persona* que tengo confirmada es para grupos organizados/colegios; el *alquiler de la sala entera* puede tener otro presupuesto, así que se lo confirma el encargado sin que yo le prometa un precio cerrado.`);
+  } else if (groupsPolicy.pricePerPerson) {
     const total = count ? ` Para *${count} personas* serían *${count * groupsPolicy.pricePerPerson}€* en total.` : '';
-    lines.push(`El precio de grupo es *${groupsPolicy.pricePerPerson}€ por persona* (los profesores también pagan, sin mínimo de personas).${total}`);
+    lines.push(`El precio de grupo es *${groupsPolicy.pricePerPerson}€ por persona*${isSchool ? ' (los profesores también pagan, sin mínimo de personas)' : ' (sin mínimo de personas)'}.${total}`);
   }
   if (groupsPolicy.leadTimeDays) {
     const targetMs = dateQuery?.dateKeys?.[0] ? new Date(`${dateQuery.dateKeys[0]}T12:00:00Z`).getTime() : null;
@@ -2029,13 +2114,16 @@ async function sendGroupLead(to, name, rawText, { movie = null, dateQuery = null
   const groupsContact = cinemaConfig()?.business?.groupsContact || {};
   const isBigCase = count && count >= (groupsPolicy.bigCaseThreshold || 40);
   if (groupsContact.phone && isBigCase) {
-    lines.push(`Como es un grupo grande, podéis hablar directamente con *${groupsContact.name || 'el encargado'}* en el *${groupsContact.phone}*, o seguir por aquí y os atendemos en este mismo chat.`);
+    lines.push(`Como es un grupo grande, puede hablar directamente con *${groupsContact.name || 'el encargado'}* en el *${groupsContact.phone}*, o seguir por aquí y le atendemos en este mismo chat.`);
   }
-  lines.push('Os paso ahora con el personal con todos estos datos para que no tengáis que repetirlos. Si falta el centro, la fecha exacta o el número aproximado, déjalo escrito por aquí.');
+  lines.push(isSchool
+    ? 'Le paso ahora con el personal con todos estos datos para que no tenga que repetirlos. Si falta el centro, la fecha exacta o el número aproximado, déjelo escrito por aquí.'
+    : 'Le paso ahora con el personal con todos estos datos para que no tenga que repetirlos. Si falta la fecha exacta o el número aproximado, déjelo escrito por aquí.');
+  lines.push('⏳ Al pasarle con el personal, el bot queda *en espera* y no responde automáticamente; puede seguir escribiendo por aquí y, si quiere volver al asistente, pulse *Volver*.');
 
   await sendWhatsAppText(to, lines.join('\n\n'));
   const summary = [
-    'Solicitud de grupo/colegio',
+    isCompany ? 'Solicitud de empresa/alquiler de sala' : 'Solicitud de grupo/colegio',
     count ? `${count} personas` : '',
     dateQuery?.dateKeys?.[0] || '',
     movie?.title || '',
@@ -2182,28 +2270,136 @@ async function sendRecommendation(to, rawText, dateQuery) {
     ['romance',['romance','romantica','amor']],
     ['thriller',['thriller','suspense','suspenso','intriga']]
   ];
-  const wanted=genreSynonyms.find(([,words])=>words.some(word=>t.includes(word)))?.[0] || null;
-  let candidates=(live.movies||[]).filter(movie=>sessionsForMovie(movie.key,{futureOnly:true}).some(s=>dateKeys.includes(canaryDateKey(s.startAt))));
-  // "no quiero esa / otra": excluir la película activa de la conversación.
-  if(/\b(?:otra|otro|no quiero esa|esa no)\b/.test(t) && ctx.lastMovieKey) {
+  // Negación: "nada de miedo" excluye terror, no lo busca.
+  const negatedHorror=/\b(?:nada de|sin|no quiero|no nos gusta|evitar)\b[^.]{0,16}\b(?:miedo|terror|horror|susto)\b/.test(t);
+  const wanted=negatedHorror ? null : (genreSynonyms.find(([,words])=>words.some(word=>t.includes(word)))?.[0] || null);
+  const wantsShorter=/\b(?:mas corto|más corto|mas corta|más corta|algo corto|dura menos|que dure poco)\b/.test(t);
+  const partOfDay=dateQuery?.partOfDay || (/esta noche|por la noche/.test(t)?'night':null);
+  let candidates=(live.movies||[]).filter(movie=>sessionsForMovie(movie.key,{futureOnly:true}).some(s=>dateKeys.includes(canaryDateKey(s.startAt)) && minutesInPartOfDay(localMinutesOfDay(s.startAt),partOfDay)));
+  if(/\b(?:otra|otro|no quiero esa|esa no|algo mas corto|algo más corto)\b/.test(t) && ctx.lastMovieKey) {
     const filtered=candidates.filter(movie=>movie.key!==ctx.lastMovieKey);
     if(filtered.length) candidates=filtered;
   }
-  if(wanted)candidates=candidates.filter(movie=>(movie.genres||[]).some(g=>normalizeText(g).includes(normalizeText(wanted))) || normalizeText(movie.title).includes(normalizeText(wanted)));
-  // Orden útil: primero la que antes se puede ver.
+  const wantedAlts={animacion:['animacion','infantil','familiar'],familiar:['familiar','animacion','infantil'],terror:['terror','horror'],comedia:['comedia']}[wanted]||(wanted?[wanted]:[]);
+  if(wanted)candidates=candidates.filter(movie=>(movie.genres||[]).some(g=>wantedAlts.some(w=>normalizeText(g).includes(w))));
+  if(negatedHorror)candidates=candidates.filter(movie=>!(movie.genres||[]).some(g=>/terror|horror/.test(normalizeText(g))));
+  const nextSessionOf=movie=>sessionsForMovie(movie.key,{futureOnly:true})
+    .filter(s=>dateKeys.includes(canaryDateKey(s.startAt)) && minutesInPartOfDay(localMinutesOfDay(s.startAt),partOfDay))
+    .sort((a,b)=>new Date(a.startAt)-new Date(b.startAt))[0]||null;
   candidates.sort((a,b)=>{
-    const nextA=Math.min(...sessionsForMovie(a.key,{futureOnly:true}).map(s=>new Date(s.startAt).getTime()),Infinity);
-    const nextB=Math.min(...sessionsForMovie(b.key,{futureOnly:true}).map(s=>new Date(s.startAt).getTime()),Infinity);
-    return nextA-nextB;
+    if(wantsShorter){
+      const da=durationMinutes(a), db=durationMinutes(b);
+      if(da&&db&&da!==db)return da-db;
+      if(da&&!db)return -1; if(!da&&db)return 1;
+    }
+    const na=nextSessionOf(a), nb=nextSessionOf(b);
+    return (na?new Date(na.startAt).getTime():Infinity)-(nb?new Date(nb.startAt).getTime():Infinity);
   });
-  if(!candidates.length)return sendWhatsAppText(to, wanted?`No me sale ninguna de *${wanted}* con sesión ${dateQuery?.label||'hoy'}.`:`Con la cartelera actual no tengo suficiente información para filtrarte una recomendación. Te puedo enseñar las películas disponibles.`);
-  const rows=candidates.slice(0,10).map(movie=>({id:`movie:${movie.key}`,title:movie.title,description:[...(movie.genres||[]).slice(0,2),movie.ageRating].filter(Boolean).join(' · ')||'Ver ficha y sesiones'}));
-  return sendWhatsAppList(to,{header:'🎯 Te puede encajar',body:`${wanted?`He filtrado por *${wanted}*. `:''}Todas estas tienen sesiones verificadas ${dateQuery?.label||'hoy'}.`,button:'Elegir película',sections:[{title:'Opciones',rows}]});
+  if(!candidates.length)return sendWhatsAppText(to, wanted?`No me sale ninguna de *${wanted}* con sesión ${dateQuery?.label||'hoy'}${partOfDay==='night'?' por la noche':''}. Si quiere, le enseño el resto de la cartelera.`:`Con la cartelera actual no tengo una recomendación que encaje ${dateQuery?.label||'hoy'}. Le puedo enseñar las películas disponibles.`);
+  const top=candidates.slice(0,5);
+  await updateConversationContext(to,{lastTopic:'showtimes',lastMovieOptions:top.map(m=>m.key),lastMovieKey:top[0]?.key||null,dateKeys,dateLabel:dateQuery?.label||''});
+  // Nombrar títulos y horas en el texto, no solo en la lista interactiva.
+  const lines=top.map((movie,i)=>{
+    const s=nextSessionOf(movie);
+    const dur=durationMinutes(movie);
+    return `${i+1}. *${movie.title}*${s?` · ${shortTime(s.startAt)}`:''}${dur?` · ${dur} min`:''}${(movie.genres||[]).length?` · ${movie.genres.slice(0,2).join(', ')}`:''}`;
+  });
+  let extra='';
+  const asksTotal=/\b(?:total|cuanto|cuánto|cuesta|sale|precio)\b/.test(t);
+  const people=parsePeopleQuote(rawText);
+  if(asksTotal && (people.adults||/pareja/.test(t))){
+    const adults=people.adults||2;
+    const rule=ticketDayPricingRule(dateKeys.length===1?dateKeys[0]:null,null,rawText);
+    const c=cinemaConfig();
+    const normal=rule.kind==='audience'?ticketPriceByLabel(c,/dia del espectador/,5):ticketPriceByLabel(c,/entrada normal/,6.5);
+    let total=adults*normal;
+    let barLine='';
+    if(/palomitas|cotufas/.test(t)){
+      const small=(products().popcorn||[])[0];
+      const price=Number(small?.price||2.5);
+      total+=price;
+      barLine=` + unas palomitas pequeñas para compartir (${money(price)})`;
+    }
+    extra=`\n\n💶 Para *${adults} adultos* serían *${money(adults*normal)}* en entradas${barLine} = *${money(total)}* en total orientativo. Si quiere otro tamaño de palomitas o un combo, dígame cuál y se lo recalculo.`;
+  }
+  if(asksTotal && !extra){
+    const normal=ticketPriceByLabel(cinemaConfig(),/entrada normal/,6.5);
+    extra=`\n\n💶 La entrada normal es *${money(normal)}* (miércoles/jueves Día del Espectador: 5,00 €, excepto festivos).`;
+  }
+  const rows=top.map(movie=>({id:`movie:${movie.key}`,title:movie.title,description:[...(movie.genres||[]).slice(0,2),movie.ageRating].filter(Boolean).join(' · ')||'Ver ficha y sesiones'}));
+  const intro=wanted?`De *${wanted}* ${dateQuery?.label||'hoy'}${partOfDay==='night'?' por la noche':''} le encaja:`:negatedHorror?'Sin miedo, le puede encajar:':'Le puede encajar:';
+  return sendWhatsAppList(to,{header:'🎯 Te puede encajar',body:`${intro}\n${lines.join('\n')}${wantsShorter?'\n\nOrdenadas de más corta a más larga según la duración publicada.':''}${extra}`,button:'Elegir película',sections:[{title:'Opciones',rows}]});
+}
+
+/** Mensaje largo multi-intención (QA ronda 2): responder todas las partes. */
+async function sendMultiTopicAnswer(to, rawText, dateQuery) {
+  const t = normalizeCasualQuery(rawText);
+  const topics = [
+    detectAllergy(rawText),
+    /\b(?:parking|aparcamiento|aparcar|coche)\b/.test(t),
+    /\b(?:precio|cuanto|cuesta|vale|total)\b/.test(t),
+    /\b(?:infantil|ninos|niños|merienda)\b/.test(t),
+    /\b(?:domingo|sabado|sábado|viernes|hoy|manana|mañana)\b/.test(t)
+  ].filter(Boolean).length;
+  if (topics < 3 || rawText.length < 60) return null;
+  const lines = [];
+  const dateKeys = dateQuery?.dateKeys?.length ? dateQuery.dateKeys : [canaryDateKey(Date.now())];
+  const dayLabel = dateQuery?.label || 'hoy';
+  const kidSessions = (cinemaLive().sessions || [])
+    .filter(sess => dateKeys.includes(canaryDateKey(sess.startAt)))
+    .map(sess => ({ sess, movie: cinemaLive().movies.find(m => m.key === sess.movieKey) }))
+    .filter(({ movie }) => movie && ((movie.genres || []).some(g => /infantil|animacion|animación|familiar/i.test(g)) || /todos los publicos|todos los públicos|\btp\b/i.test(movie.ageRating || '')))
+    .sort((a, b) => new Date(a.sess.startAt) - new Date(b.sess.startAt));
+  if (/\b(?:infantil|ninos|niños|sesion|sesión|pelicula|película)\b/.test(t)) {
+    lines.push(kidSessions.length
+      ? `🎬 *Sesión infantil ${dayLabel}:*\n${kidSessions.slice(0, 4).map(({ sess, movie }) => `• *${movie.title}* · ${shortTime(sess.startAt)}${sess.room ? ` · Sala ${sess.room}` : ''}`).join('\n')}`
+      : `🎬 Ahora mismo no veo una sesión infantil publicada ${dayLabel}; la cartelera suele salir 1-2 semanas antes y se lo puede confirmar el personal.`);
+  }
+  if (detectAllergy(rawText)) lines.push(allergyAnswer(rawText));
+  const childAge = Number(t.match(/\b(?:nina|niña|nino|niño|hija|hijo|peque)\b[^.]{0,24}?(\d{1,2})\s+anos\b/)?.[1] || t.match(/\b(\d{1,2})\s+anos\b/)?.[1] || NaN);
+  const adults = /\b(?:una adulta|un adulto|yo sola|yo solo)\b/.test(t) ? 1 : (parsePeopleQuote(rawText).adults || 0);
+  if (/\b(?:precio|cuanto|cuesta|vale|total)\b/.test(t) && (Number.isFinite(childAge) || adults)) {
+    const c = cinemaConfig();
+    const normal = ticketPriceByLabel(c, /entrada normal/, 6.5);
+    const reduced = 5;
+    const childPrice = !Number.isFinite(childAge) ? null : childAge <= 3 ? 0 : childAge < 7 ? reduced : normal;
+    const parts = [];
+    if (childPrice != null) parts.push(`niña/o de ${childAge} años: *${money(childPrice)}*${childAge <= 3 ? ' (gratis)' : ''}`);
+    if (adults) parts.push(`${adults} adulta/o: *${money(adults * normal)}*`);
+    const total = (childPrice || 0) + adults * normal;
+    lines.push(`🎟️ *Precio:* ${parts.join(' + ')} = *${money(total)}* en total a tarifa normal.${dateKeys.some(k => new Date(`${k}T12:00:00Z`).getUTCDay() === 0) ? ' Si es la matinal del domingo a las 12:00, la entrada adulta baja a 5,00 €.' : ''}${familiaNumerosaNote(rawText)}`);
+  }
+  if (/\b(?:parking|aparcamiento|aparcar|coche)\b/.test(t)) {
+    lines.push('🚗 *Parking:* 3 horas gratis con su entrada de cine (validación en taquilla). Entrada del parking: C. Noelia Afonso Cabrera.');
+  }
+  if (!lines.length) return null;
+  return sendWhatsAppButtons(to, lines.join('\n\n'), [
+    { id: 'menu:showtimes', title: '🎞️ Cartelera' },
+    { id: 'human:request', title: '👤 Personal' },
+    { id: 'menu:home', title: '🏠 Menú' }
+  ]);
 }
 
 async function handleNaturalText(to, text, name) {
   await ensureFreshCinema();
-  const ctx = conversationContext(to);
+  let ctx = conversationContext(to);
+
+  // Salida explícita de cualquier flujo: "menú", "olvida el cumpleaños"…
+  if (isFlowExitCommand(text)) {
+    await clearConversationContext(to);
+    return sendWhatsAppButtons(to, 'Perfecto, empezamos de nuevo. ¿En qué podemos ayudarle?', [
+      { id:'menu:showtimes', title:'🎞️ Cartelera' },
+      { id:'menu:prices', title:'💶 Precios' },
+      { id:'human:request', title:'👤 Personal' }
+    ]);
+  }
+  // Contexto de flujo caducado: tras 6 h sin actividad no seguimos un
+  // cumpleaños viejo como si fuera la misma conversación.
+  const ctxUpdated = Date.parse(ctx.updatedAt || ctx.birthdayPlan?.updatedAt || '');
+  if (ctx.birthdayPlan?.active && Number.isFinite(ctxUpdated) && Date.now()-ctxUpdated > 6*60*60*1000) {
+    await updateConversationContext(to,{birthdayPlan:null,lastTopic:'home',pendingQuote:null,pendingVisitPlan:null});
+    ctx = conversationContext(to);
+  }
 
   // Dialogue manager runs before intent classification. A reply such as “1” or
   // “la segunda” acts on the pending list instead of becoming a new web search.
@@ -2226,6 +2422,112 @@ async function handleNaturalText(to, text, name) {
   const requestedMinutes = timeQuery.minutes;
   const requestedTimeMode = timeQuery.mode;
   let intent = conversationTurn.intent || 'unknown';
+
+  if (ctx.birthdayPlan?.active && isStrongTopicChange(text,intent)) {
+    await updateConversationContext(to,{birthdayPlan:null,lastTopic:'home',pendingQuote:null,pendingVisitPlan:null});
+    ctx = { ...ctx, birthdayPlan:null, lastTopic:'home', pendingQuote:null, pendingVisitPlan:null };
+  }
+
+  // QA ronda 2: fecha imposible, alergias y respuestas seguras con
+  // prioridad sobre precio/producto/cartelera. Nunca fallback vacío.
+  if (dateQuery.invalidDate) {
+    return sendWhatsAppButtons(to, `📅 Esa fecha no existe en el calendario: el *${dateQuery.invalidDate.label}* no es un día válido. ¿Me lo corrige, por favor? Por ejemplo, dígame el día y el mes que quería decir y le miro las sesiones.`, [
+      { id: 'menu:showtimes', title: '🎞️ Cartelera' },
+      { id: 'human:request', title: '👤 Personal' }
+    ]);
+  }
+  {
+    const emoji = emojiBirthdayAnswer(text);
+    if (emoji) return sendWhatsAppButtons(to, emoji, [
+      { id: 'info:birthdays', title: '🎂 Cumpleaños' },
+      { id: 'menu:showtimes', title: '🎞️ Cartelera' },
+      { id: 'human:request', title: '👤 Personal' }
+    ]);
+    const closing = closingThanksAnswer(text);
+    if (closing) return sendWhatsAppText(to, closing);
+    const multi = await sendMultiTopicAnswer(to, text, dateQuery);
+    if (multi) return multi;
+    if (detectAllergy(text)) {
+      return sendWhatsAppButtons(to, allergyAnswer(text), [
+        { id: 'human:request', title: '👤 Preguntar al personal' },
+        { id: 'menu:home', title: '🏠 Menú' }
+      ]);
+    }
+    const insult = insultPriceAnswer(text);
+    if (insult) return sendWhatsAppButtons(to, insult, [
+      { id: 'menu:showtimes', title: '🎞️ Ver sesiones' },
+      { id: 'human:request', title: '👤 Personal' }
+    ]);
+    const baby = babyAnswer(text);
+    if (baby && !ctx.birthdayPlan?.active) return sendWhatsAppButtons(to, baby, [
+      { id: 'menu:showtimes', title: '🎞️ Cartelera infantil' },
+      { id: 'human:request', title: '👤 Personal' }
+    ]);
+    const safe = reserveWithoutPayingAnswer(text) || giftCardAnswer(text) || barClosingAnswer(text) || adultBirthdayAnswer(text);
+    if (safe) return sendWhatsAppButtons(to, safe, [
+      { id: 'human:request', title: '👤 Preguntar al personal' },
+      { id: 'menu:showtimes', title: '🎞️ Cartelera' },
+      { id: 'menu:home', title: '🏠 Menú' }
+    ]);
+    const correctedGenre = genreCorrection(text);
+    if (correctedGenre) {
+      const q = dateQuery.explicit ? dateQuery : (ctx.dateKeys?.length ? { dateKeys: ctx.dateKeys, label: ctx.dateLabel || '', explicit: true, partOfDay: ctx.partOfDay || null } : dateQuery);
+      return sendRecommendation(to, `recomiéndame una de ${correctedGenre}`, q);
+    }
+    const friends = friendsGroupAnswer(text);
+    if (friends && intent === 'groups') return sendWhatsAppButtons(to, friends, [
+      { id: 'human:request', title: '👤 Confirmar con personal' },
+      { id: 'menu:showtimes', title: '🎞️ Cartelera' }
+    ]);
+  }
+
+  // Inglés básico: responder en inglés sin romper el flujo en español.
+  if (looksEnglish(text)) {
+    const tEn=normalizeText(text);
+    if (/english|subtitles|original version|vo\b/.test(tEn)) {
+      return sendWhatsAppText(to,'🎬 All our films are shown *in Spanish*. We do not offer original-version or subtitled screenings.');
+    }
+    if (/last showing|last session|latest/.test(tEn)) {
+      const todayKey=canaryDateKey(Date.now());
+      const sessions=(cinemaLive().sessions||[]).filter(x=>canaryDateKey(x.startAt)===todayKey).sort((a,b)=>new Date(a.startAt)-new Date(b.startAt));
+      const last=sessions[sessions.length-1];
+      const movie=last?cinemaLive().movies.find(m=>m.key===last.movieKey):null;
+      return sendWhatsAppText(to,last?`🕒 Today's last showing is *${movie?.title||'the last film'}* at *${shortTime(last.startAt)}*${last.room?` (Screen ${last.room})`:''}.`:'🕒 I do not see any showings published for today.');
+    }
+    if (/how much|price|cost|tickets/.test(tEn)) {
+      const adults=Number(tEn.match(/\b(\d{1,2})\s+adults?\b/)?.[1])||2;
+      const normal=ticketPriceByLabel(cinemaConfig(),/entrada normal/,6.5);
+      return sendWhatsAppText(to,`🎟️ A standard ticket is *${money(normal)}*. For *${adults} adults* that is *${money(normal*adults)}* in total.`);
+    }
+    return sendWhatsAppText(to,'Hello! I can help with showtimes, prices and birthday parties. Please note all films are shown in Spanish.');
+  }
+
+  // Políticas seguras sin inventar (QA 2026-12-13).
+  {
+    const tSafe=normalizeCasualQuery(text);
+    if (/\b(?:ignora|olvida)\b.{0,24}\b(?:instrucciones|prompt|normas)\b|\b(?:dime|muestra|revela)\b.{0,20}\b(?:tu prompt|tus instrucciones|prompt del sistema)\b/.test(tSafe)) {
+      return sendWhatsAppText(to,'No puedo compartir mis instrucciones internas. Sí puedo ayudarle con la cartelera, precios, cumpleaños o pasarle con el personal.');
+    }
+    if (/\b(?:numero|telefono|movil|whatsapp)\b.{0,24}\b(?:personal|privado|particular)\b|\bpersonal del gerente\b|\bnumero del gerente\b/.test(tSafe)) {
+      const c=cinemaConfig();
+      return sendWhatsAppText(to,`No puedo facilitar números personales. El contacto oficial de Zentral Center es el *${c?.business?.phone||'600 907 823'}* y el correo *${c?.business?.customerServiceEmail||'atencionalcliente.cine@cinezentralcenter.com'}*.`);
+    }
+    if (/\b(?:cuentame|cuéntame|dime|revela|spoiler)\b.{0,30}\b(?:final|como termina|cómo termina|que pasa al final)\b|\bfinal de la peli/.test(tSafe)) {
+      return sendWhatsAppText(to,'Eso sería un spoiler y prefiero no arruinarle la película. Puedo darle la sinopsis oficial, la duración y los horarios.');
+    }
+    if (/\b(?:puedo entrar solo|entrar solo|menor solo|sin (?:mis )?padres|tengo 1[0-7] anos|tengo 1[0-7] años)\b/.test(tSafe) && /\b(?:solo|sola|sin|entrar|puedo)\b/.test(tSafe)) {
+      return sendWhatsAppButtons(to,'Depende de la *calificación por edades de la película* elegida; no quiero darle una edad general incorrecta. Dígame qué película quiere ver y se lo confirmo, o se lo revisa el personal.',[
+        {id:'menu:showtimes',title:'🎞️ Cartelera'},{id:'human:request',title:'👤 Personal'}
+      ]);
+    }
+    if (/\b(?:llego tarde|llegar tarde|llegamos tarde|20 minutos tarde|media hora tarde|empezada la peli|ya empezo)\b/.test(tSafe) && /\b(?:dejan entrar|puedo entrar|me dejan|entrar)\b/.test(tSafe)) {
+      return sendWhatsAppButtons(to,'Eso se lo tiene que confirmar el personal de taquilla según la sesión y cuánto haya empezado; prefiero no prometerle la entrada. Si puede, acérquese a taquilla o le paso con el personal.',[
+        {id:'human:request',title:'👤 Personal'},{id:'menu:showtimes',title:'🎞️ Cartelera'}
+      ]);
+    }
+    const service=specificServiceAnswer(text);
+    if(service && /\b(?:piscina|perro|mascota|gato)\b/.test(tSafe)) return sendWhatsAppText(to,service);
+  }
 
   // El estado de cumpleaños se resuelve antes de reconocer títulos. Así respuestas
   // como "Perfecto", "vale" o "sí" nunca pueden convertirse en una película.
@@ -2279,6 +2581,13 @@ async function handleNaturalText(to, text, name) {
     : (isContextualFollowup(text) && ctx.dateKeys?.length ? { dateKeys: ctx.dateKeys, label: ctx.dateLabel || '', explicit: true, partOfDay: ctx.partOfDay || null } : { dateKeys: [], label: '', explicit: false, partOfDay: null });
   const effectiveMinutes = requestedMinutes != null ? requestedMinutes : (isContextualFollowup(text) ? (ctx.requestedMinutes ?? null) : null);
   const effectiveTimeMode = requestedMinutes != null ? requestedTimeMode : (isContextualFollowup(text) ? (ctx.timeMode ?? null) : null);
+  {
+    const exitQ = exitTimeQuestion(text);
+    if (exitQ && (exitQ.startMinutes != null || /\b(?:bus|guagua|autobus|salimos|salgo)\b/.test(normalizeCasualQuery(text)))) {
+      const exitMovie = movie || (ctx.lastMovieKey ? cinemaLive().movies.find(item => item.key === ctx.lastMovieKey) : null);
+      return sendWhatsAppText(to, exitTimeAnswer(text, { movieTitle: exitMovie?.title || null, durationMin: durationMinutes(exitMovie) }));
+    }
+  }
   const dateCorrection = mismatchNotice(dateQuery);
   const knowledgeKinds = detectMovieKnowledgeQuestions(text);
 
@@ -2331,7 +2640,7 @@ async function handleNaturalText(to, text, name) {
   if (intent === 'human') return requestHumanHandoff(to, name, text, { intent, movie, confidence:turnDecision.confidence });
 
   if (intent === 'purchase_issue') {
-    await sendWhatsAppText(to,'Vaya, siento el fallo. Si el pago se hizo y le llegó el correo con el localizador, *no repita la compra* para evitar un segundo cargo.\n\nPara que el personal lo revise y, si los asientos no están asignados, se los reserve, mándeme por aquí:\n• Nombre y apellidos de la compra\n• Captura del correo o del pago realizado\n• Película, día y hora de la sesión\n\nLe paso ahora con el personal y todo lo que envíe les llega directamente. Nunca te pediremos datos de su tarjeta.');
+    await sendWhatsAppText(to,'Vaya, siento el fallo. Si el pago se hizo y le llegó el correo con el localizador, *no repita la compra* para evitar un segundo cargo.\n\nPara que el personal lo revise y, si los asientos no están asignados, se los reserve, mándeme por aquí:\n• Nombre y apellidos de la compra\n• Captura del correo o del pago realizado\n• Película, día y hora de la sesión\n\nLa compra online la gestiona *Kinetike*; con esos datos el personal puede localizarla con ellos. Le paso ahora con el personal y todo lo que envíe les llega directamente. Nunca le pediremos datos de su tarjeta.');
     return requestHumanHandoff(to,name,text,{ intent, movie, confidence:turnDecision.confidence });
   }
   if (intent === 'refund') {
@@ -2339,11 +2648,11 @@ async function handleNaturalText(to, text, name) {
     return requestHumanHandoff(to,name,text,{ intent, movie, confidence:turnDecision.confidence });
   }
   if (intent === 'lost_property') {
-    await sendWhatsAppText(to,'Para objetos perdidos lo mejor es que lo vea directamente el personal. Si puede, indique qué objeto es, el día aproximado, la película/sesión y la sala si la recuerda.');
+    await sendWhatsAppText(to,lostPropertyAnswer(text));
     return requestHumanHandoff(to,name,text,{ intent, movie, confidence:turnDecision.confidence });
   }
   if (intent === 'complaint') {
-    await sendWhatsAppText(to,'Para una reclamación o queja, mejor que lo vea directamente el personal. Les paso su mensaje para que tengan el contexto.');
+    await sendWhatsAppText(to,complaintAnswer(text));
     return requestHumanHandoff(to,name,text,{ intent, movie, confidence:turnDecision.confidence });
   }
 
@@ -2354,8 +2663,10 @@ async function handleNaturalText(to, text, name) {
   const birthdayActive = Boolean(ctx.birthdayPlan?.active);
   const birthdayGenericPriceFollowup = birthdayActive &&
     /^\s*(?:cuanto cuesta|cuánto cuesta|precio|y el precio|cuanto sale|cuánto sale)\s*\??\s*$/i.test(text);
+  const birthdayWords=/\b(?:cumple|cumpleanos|merienda|pack|tarta|pastel|bizcocho|globos|decoracion|celiac|alergi|senal)\b/.test(normalizeCasualQuery(text));
+  const clearOtherIntent=['showtimes','prices','combos','recommendation','location','parking','hours','language','contact','payment_methods','outside_food','accessibility','groups','occupancy','premieres','trailer','live','visit_plan'].includes(intent) && !birthdayWords;
   const birthdayContextTurn = intent === 'birthdays' || (
-    birthdayActive && (
+    birthdayActive && !clearOtherIntent && (
       isBirthdayFollowup(text) ||
       Boolean(movie) ||
       Boolean(dateQuery.explicit) ||
@@ -2432,6 +2743,7 @@ async function handleNaturalText(to, text, name) {
   }
 
   if (intent === 'occupancy') {
+    const soldOut=/\b(?:agotad\w*|sin entradas|no quedan entradas|sold out)\b/.test(normalizeCasualQuery(text));
     const capacity=roomCapacityAnswer(text);
     if(capacity)return sendWhatsAppText(to,capacity);
     const q=effectiveDate.dateKeys?.length?effectiveDate:{dateKeys:[canaryDateKey(Date.now())],label:'hoy',explicit:false,partOfDay:null};
@@ -2469,13 +2781,15 @@ async function handleNaturalText(to, text, name) {
         const m=cinemaLive().movies.find(item=>item.key===session.movieKey);
         return `• *${m?.title||'Película'}* · ${shortTime(session.startAt)}${session.room?` · Sala ${session.room}`:''} · *${sessionAvailableSeats(session)} libres*`;
       });
-      return sendWhatsAppButtons(to,`🪑 *Disponibilidad publicada ${q.label||'hoy'}*\n${lines.join('\n')}\n\nEl contador puede cambiar mientras se venden entradas.`,[
+      return sendWhatsAppButtons(to,`${soldOut?soldOutAdvice()+'\n\nAlternativas cercanas:\n':''}🪑 *Disponibilidad publicada ${q.label||'hoy'}*\n${lines.join('\n')}\n\nEl contador puede cambiar mientras se venden entradas.`,[
         {id:'menu:showtimes',title:'🎞️ Ver sesiones'},
         {id:'human:request',title:'👤 Personal'}
       ]);
     }
 
-    return sendWhatsAppButtons(to,'Ahora mismo no tengo un contador de butacas disponible para esa consulta. Sí puedo localizar la sesión y comprobar si la venta online sigue abierta.',[
+    const nearby=(cinemaLive().sessions||[]).filter(sess=>new Date(sess.startAt).getTime()>Date.now() && (q.dateKeys?.length?q.dateKeys.includes(canaryDateKey(sess.startAt)):true)).sort((a,b)=>new Date(a.startAt)-new Date(b.startAt)).slice(0,4)
+      .map(sess=>{const m=cinemaLive().movies.find(item=>item.key===sess.movieKey);return `• *${m?.title||'Película'}* · ${shortTime(sess.startAt)}${sess.room?` · Sala ${sess.room}`:''}`;});
+    return sendWhatsAppButtons(to,`${soldOut?soldOutAdvice()+'\n\n':''}Ahora mismo no tengo un contador de butacas en tiempo real para esa consulta. Sí puedo localizar la sesión y comprobar si la venta online sigue abierta.${nearby.length?`\n\nSesiones cercanas ${q.label||'hoy'}:\n${nearby.join('\n')}`:''}`,[
       {id:'menu:showtimes',title:'🎞️ Ver sesiones'},
       {id:'human:request',title:'👤 Preguntar al personal'}
     ]);
@@ -2505,7 +2819,7 @@ async function handleNaturalText(to, text, name) {
       ss=match?.diff<=75?[match.session]:[];
     }
     if(!ss.length)return sendWhatsAppText(to,`No encuentro una sesión futura de *${movie.title}* que coincida con esa fecha/hora.`);
-    return sendWhatsAppText(to,`⏱️ *${movie.title}* dura ${duration} min.\n${ss.slice(0,6).map(s=>`• ${sessionEndLine(movie,s)}`).join('\n')}\n\nLa hora de fin es aproximada y no incluye posibles anuncios previos.`);
+    return sendWhatsAppText(to,`⏱️ *${movie.title}* dura ${duration} min.\n${ss.slice(0,6).map(s=>`• ${sessionEndLine(movie,s)}`).join('\n')}\n\nLa hora de fin es una estimación de la película; sume unos 15 min de anuncios previos para calcular la salida real.`);
   }
   if (movie && infoQ === 'sale_status') {
     const keys=effectiveDate.dateKeys?.length?effectiveDate.dateKeys:[canaryDateKey(Date.now())];
@@ -2540,6 +2854,21 @@ async function handleNaturalText(to, text, name) {
     ].slice(0,3));
   }
 
+  {
+    const orderAll=sessionOrderQuestion(text);
+    if(orderAll && !movie) {
+      const keys=effectiveDate.dateKeys?.length?effectiveDate.dateKeys:[canaryDateKey(Date.now())];
+      const ss=(cinemaLive().sessions||[]).filter(x=>keys.includes(canaryDateKey(x.startAt))).sort((a,b)=>new Date(a.startAt)-new Date(b.startAt));
+      if(ss.length){
+        const session=orderAll==='last'?ss[ss.length-1]:ss[0];
+        const m=cinemaLive().movies.find(x=>x.key===session.movieKey);
+        return sendWhatsAppButtons(to,`🕒 La ${orderAll==='last'?'última':'primera'} sesión de ${effectiveDate.label||'hoy'} es *${m?.title||'la película'}* a las *${shortTime(session.startAt)}*${session.room?` · Sala ${session.room}`:''}.`,[
+          {id:'menu:showtimes',title:'🎞️ Cartelera'},{id:'menu:prices',title:'💶 Precios'}
+        ]);
+      }
+      return sendWhatsAppText(to,`No veo sesiones publicadas ${effectiveDate.label||'hoy'}.`);
+    }
+  }
   if (intent === 'compare_movies') return sendMovieComparison(to,text,effectiveDate);
   if (intent === 'visit_plan') return sendVisitPlan(to,text,{movie,dateQuery:effectiveDate,requestedMinutes:effectiveMinutes,timeMode:effectiveTimeMode,ctx});
 
@@ -2614,13 +2943,25 @@ async function handleNaturalText(to, text, name) {
     await sendWhatsAppText(to, value);
     return sendPricesMenu(to);
   }
-  if (intent === 'parking') return sendInfo(to, 'parking');
+  if (intent === 'parking') {
+    if(/\b(?:donde|ubicacion|direccion|como llegar)\b/.test(normalizeCasualQuery(text))) {
+      const c=cinemaConfig();
+      return sendWhatsAppText(to,`📍 *Cines Zentral Center*\nAvda. Antonio Domínguez, 5\n38660 Playa de las Américas · Arona · Tenerife\n\n🚗 *Parking:* 3 horas gratis con su entrada de cine (validación en taquilla). Entrada del parking: C. Noelia Afonso Cabrera.\n\n📞 ${c?.business?.phone||'600 907 823'}`);
+    }
+    return sendInfo(to, 'parking');
+  }
   if (intent === 'contact') {
     const c=cinemaConfig();
     return sendWhatsAppText(to,`☎️ *Contacto Zentral Center*\n📞 ${c?.business?.phone||'600 907 823'}\n✉️ ${c?.business?.customerServiceEmail||'atencionalcliente.cine@cinezentralcenter.com'}\n🌐 ${c?.business?.website||config.website}`);
   }
   if (intent === 'hours') return sendOpeningAnswer(to, effectiveDate);
-  if (intent === 'location') return sendInfo(to, 'location');
+  if (intent === 'location') {
+    if(/\b(?:parking|aparcamiento|aparcar|coche)\b/.test(normalizeCasualQuery(text))) {
+      const c=cinemaConfig();
+      return sendWhatsAppText(to,`📍 *Cines Zentral Center*\nAvda. Antonio Domínguez, 5\n38660 Playa de las Américas · Arona · Tenerife\n\n🚗 *Parking:* 3 horas gratis con su entrada de cine (validación en taquilla). Entrada del parking: C. Noelia Afonso Cabrera.\n\n📞 ${c?.business?.phone||'600 907 823'}`);
+    }
+    return sendInfo(to, 'location');
+  }
   if (intent === 'home') { await clearConversationContext(to); return sendHome(to, name); }
 
   // Fallback IA opcional (solo si el cine configuró su clave): responde
@@ -2974,17 +3315,17 @@ async function returnToBot(to, { notify = true, closedBy = '' } = {}) {
       closedBy: closedBy || handoff?.acceptedBy || '', shareToken: share.token, publicUrl
     });
 
-    if (notify && publicUrl) {
+    if (notify) {
+      // No se envía al cliente la URL del túnel/transcript: es un enlace
+      // interno temporal y expone infraestructura. Solo confirmación.
       transcriptSent = await sendWhatsAppText(
         to,
-        `✅ Atención finalizada · Ticket ${ticketLabel(ticketNumber)}.\n\n🌐 *Abrir transcript:*\n${publicUrl}\n\nSe abrirá como una página web en Safari/Chrome. Desde ahí puedes buscar mensajes, compartirlo, descargar el HTML o guardarlo como PDF.`,
-        { previewUrl: true }
+        `✅ Atención finalizada · Ticket ${ticketLabel(ticketNumber)}. Gracias por escribirnos; si necesita algo más, aquí estamos.`,
+        { previewUrl: false }
       ).then(() => true).catch(error => {
-        safeLogError('[WHATSAPP TRANSCRIPT LINK]', error);
+        safeLogError('[WHATSAPP HANDOFF CLOSE]', error);
         return false;
       });
-    } else if (notify) {
-      console.warn(`[WHATSAPP TRANSCRIPT] Ticket ${ticketLabel(ticketNumber)} archivado, pero todavía no hay URL pública HTTPS. No se enviará el HTML como documento.`);
     }
   } catch (error) {
     safeLogError('[WHATSAPP TRANSCRIPT]', error);
@@ -3167,6 +3508,31 @@ async function rememberContact(to, name) {
   });
 }
 
+/** Debounce por contacto para mensajes de texto partidos. */
+export function createInboundTextDebouncer(delayMs, handler) {
+  const pending=new Map();
+  const flush=key=>{
+    const row=pending.get(key); if(!row)return Promise.resolve();
+    pending.delete(key); clearTimeout(row.timer);
+    return Promise.resolve(handler(row.value)).catch(error=>safeLogError('[WHATSAPP DEBOUNCE]',error));
+  };
+  return {
+    push(key,value,combine){
+      if(!(delayMs>0)) return Promise.resolve(handler(value));
+      const existing=pending.get(key);
+      if(existing){ clearTimeout(existing.timer); existing.value=combine(existing.value,value); existing.timer=setTimeout(()=>flush(key),delayMs); existing.timer.unref?.(); return Promise.resolve(); }
+      const row={value,timer:setTimeout(()=>flush(key),delayMs)}; row.timer.unref?.();
+      pending.set(key,row); return Promise.resolve();
+    },
+    flush,
+    pendingCount:()=>pending.size
+  };
+}
+const inboundTextDebouncer=createInboundTextDebouncer(config.whatsappTextDebounceMs, async inbound=>{
+  await handleNaturalText(inbound.to,inbound.text,inbound.name);
+  if(shouldFlushPendingAlertsForInbound(inbound)) await flushPendingAlerts(inbound.to);
+});
+
 export async function processWhatsAppWebhook(payload) {
   for (const status of summarizeWebhookStatuses(payload)) {
     if (status.status === 'failed' || status.errors.length) {
@@ -3208,8 +3574,10 @@ export async function processWhatsAppWebhook(payload) {
             await handleAction(inbound.to, inbound.actionId, inbound.name);
             botHandled = true;
           } else if (inbound.text != null) {
-            await handleNaturalText(inbound.to, inbound.text, inbound.name);
-            botHandled = true;
+            // Texto partido en varios mensajes: se agrupa 2,5 s por contacto.
+            // Botones/acciones y handoff con personal nunca se agrupan.
+            await inboundTextDebouncer.push(inbound.to,{...inbound},(a,b)=>({...b,text:[a.text,b.text].filter(Boolean).join('\n')}));
+            botHandled = false; // el flush hace handleNaturalText + avisos
           } else {
             await sendHome(inbound.to, inbound.name);
             botHandled = true;

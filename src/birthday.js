@@ -82,7 +82,10 @@ export function birthdayPackNumber(rawText = '') {
   if (explicit) return Number(explicit[1]);
 
   // En contexto de cumpleaños, mencionar el precio identifica el pack.
-  if (/\b15(?:[.,]00)?\s*(?:€|euros?)?\b/.test(t) || /\bmerienda\b/.test(t)) return 3;
+  // Ojo: preguntar por la merienda (o por una alergia en la merienda) NO es
+  // elegir el Pack 3; antes eso cambiaba el pack sin que el cliente lo pidiera.
+  if (/\b15(?:[.,]00)?\s*(?:€|euros?)?\b/.test(t)) return 3;
+  if (/\b(?:quiero|elegimos|elijo|ponme|ponedme|me quedo con|nos quedamos con|seria|sería)\b[^.]{0,24}\bmerienda\b/.test(t)) return 3;
   if (/\b8(?:[.,]00)?\s*(?:€|euros?)?\b/.test(t)) return 2;
   if (/\b5(?:[.,]00)?\s*(?:€|euros?)?\b/.test(t) && /\b(?:solo|entrada)\b/.test(t)) return 1;
   return null;
@@ -97,6 +100,14 @@ export function birthdayQuestionKinds(rawText = '') {
 
   if (/\b(?:maximo|maxima|cuantos ninos como maximo)\b/.test(t)) add('maximum');
   if (/\b(?:minimo|minima|cuantos ninos minimo)\b/.test(t)) add('minimum');
+  // QA real 2026-12-13: tarta de fuera SÍ (confirmado por Angel); el bot ni
+  // entendía la pregunta. Decoración/globos y alergias no están confirmadas:
+  // se derivan al personal sin inventar y sin perder el contexto del plan.
+  if (/\b(?:tarta|pastel|bizcocho)\b/.test(t)) add('cake');
+  if (/\b(?:decoracion|decoración|globos?|pinata|piñata|guirnaldas?|carteles?|photocall)\b/.test(t)) add('decoration');
+  if (/\b(?:celiac|alergi|intoleran|sin gluten|sin lactosa|frutos secos)/.test(t)) add('allergy');
+  if (/\b(?:senal|señal|deposito|depósito|anticipo|pagar por adelantado|dejar pagado)\b/.test(t)) add('deposit');
+  if (/\b(?:como (?:lo |la )?reservo|como se reserva|como reservar|quiero reservar|para reservar|pasos para reservar)\b/.test(t)) add('how_to_book');
 
   if (
     /\b(?:menu|menus|comer|comida).*(?:padres|adultos)|(?:padres|adultos).*(?:menu|menus|comer|comida)\b/.test(t) ||
@@ -189,10 +200,10 @@ export function birthdayOverviewText(cinemaConfig = {}) {
 
   lines.push('');
   lines.push('El *Pack 3* lleva la merienda después de la película en el bar/cafetería junto al cine: nuggets, papas fritas y paninis.');
-  lines.push(`El mínimo es de *${BIRTHDAY_POLICY.minChildren} niños*. Los adultos y lo que consuman se cobran aparte.`);
+  lines.push(`El mínimo es de *${BIRTHDAY_POLICY.minChildren} niños*. Los adultos y lo que consuman se cobran aparte. La *tarta de fuera sí puede traerla*.`);
   lines.push(`La reserva se hace con al menos *${BIRTHDAY_POLICY.leadTimeDays} días* de antelación y se dejan *${BIRTHDAY_POLICY.depositEur}€ de señal* viniendo al cine.`);
   lines.push('');
-  lines.push('Para mirarte uno necesito *fecha, película y número de niños*.');
+  lines.push('Para mirarle uno necesito *fecha, película y número de niños*.');
   return lines.join('\n');
 }
 
@@ -254,6 +265,21 @@ export function birthdayPolicyAnswer(kind, cinemaConfig = {}) {
   if (kind === 'same_price_days') {
     return 'Sí. Los packs de cumpleaños mantienen el mismo precio por niño todos los días: *5 €, 8 € o 15 €* según la opción. Lo que cambia según la fecha es la película y el horario disponible.';
   }
+  if (kind === 'cake') {
+    return '🎂 Sí, puede traer la *tarta de fuera* para el cumpleaños sin problema.';
+  }
+  if (kind === 'decoration') {
+    return 'Eso prefiero que se lo confirme el personal al reservar, para no darle una respuesta incorrecta sobre decoración. Se lo dejo anotado en la solicitud.';
+  }
+  if (kind === 'allergy') {
+    return 'Gracias por avisar. Para alergias o intolerancias (por ejemplo, celiaquía) el personal tiene que confirmar qué opciones seguras pueden ofrecerle en la merienda; indíquelo al reservar y se lo revisan directamente. Su plan de cumpleaños queda como lo teníamos.';
+  }
+  if (kind === 'deposit') {
+    return `Hay que dejar *${BIRTHDAY_POLICY.depositEur}€ de señal* viniendo al cine en persona, y la reserva se hace con al menos *${BIRTHDAY_POLICY.leadTimeDays} días* de antelación.`;
+  }
+  if (kind === 'how_to_book') {
+    return `Para reservarlo: dígame *fecha, película, número de niños y opción* (5€, 8€ o 15€ por niño) y le paso la solicitud al personal para que confirmen disponibilidad. Después hay que venir al cine a dejar *${BIRTHDAY_POLICY.depositEur}€ de señal*, con al menos *${BIRTHDAY_POLICY.leadTimeDays} días* de antelación. El mínimo es de *${BIRTHDAY_POLICY.minChildren} niños* y la tarta de fuera sí puede traerla.`;
+  }
   if (kind === 'reservation') {
     return `Para reservar un cumpleaños: mínimo *${BIRTHDAY_POLICY.minChildren} niños*, con al menos *${BIRTHDAY_POLICY.leadTimeDays} días* de antelación, y hay que venir al cine a dejar *${BIRTHDAY_POLICY.depositEur}€ de señal* de reserva.`;
   }
@@ -301,7 +327,7 @@ export function birthdayPlanPrompt(plan = {}) {
   const missing = birthdayPlanMissing(plan);
   if (missing.includes('children')) return '¿Cuántos niños serían?';
   if (missing.includes('date')) return '¿Para qué fecha sería?';
-  if (missing.includes('movie')) return '¿Qué película os gustaría ver?';
+  if (missing.includes('movie')) return '¿Qué película les gustaría ver?';
   if (!Number.isFinite(plan.pack)) return '¿Qué opción queréis: 5 €, 8 € o 15 € por niño?';
   return null;
 }
@@ -319,15 +345,20 @@ export function birthdayQuoteForPlan(plan = {}, cinemaConfig = {}) {
 
   const lines = [];
   if (children < BIRTHDAY_POLICY.minChildren) {
-    lines.push(`Para cumpleaños el mínimo es de *${BIRTHDAY_POLICY.minChildren} niños*.`);
-  }
-
-  for (const row of selected) {
-    lines.push(`Opción ${row.number}: *${money(row.pricePerChild * children)}* en total (${money(row.pricePerChild)}/niño).`);
+    // No presupuestar 6 como si valiera: el mínimo es 7.
+    lines.push(`Con *${children} niños* no llegaría al mínimo de cumpleaños, que es de *${BIRTHDAY_POLICY.minChildren} niños*.`);
+    for (const row of selected) {
+      lines.push(`Si pagaran el mínimo de ${BIRTHDAY_POLICY.minChildren}, la opción ${row.number} serían *${money(row.pricePerChild * BIRTHDAY_POLICY.minChildren)}* (${money(row.pricePerChild)}/niño).`);
+    }
+    lines.push('Si prefiere otra alternativa, se lo puede confirmar el personal al reservar.');
+  } else {
+    for (const row of selected) {
+      lines.push(`Opción ${row.number}: *${money(row.pricePerChild * children)}* en total (${money(row.pricePerChild)}/niño).`);
+    }
   }
 
   if (Number.isFinite(plan.adults) && plan.adults > 0) {
-    lines.push(`Los ${plan.adults} adulto${plan.adults === 1 ? '' : 's'} irían aparte del pack infantil.`);
+    lines.push(`Los ${plan.adults} adulto${plan.adults === 1 ? '' : 's'} van aparte del pack infantil: pagan su entrada según la tarifa de la sesión y lo que consuman; el importe exacto se lo confirma el personal al reservar.`);
   }
 
   return lines.join('\n');

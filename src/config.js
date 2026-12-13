@@ -83,6 +83,9 @@ export const config = {
   whatsappCostSaver: bool(process.env.WHATSAPP_COST_SAVER, true),
   whatsappCinemaMaxAgeMinutes: Math.max(1, num(process.env.WHATSAPP_CINEMA_MAX_AGE_MINUTES, 5)),
   whatsappHumanHandoffEnabled: bool(process.env.WHATSAPP_HUMAN_HANDOFF_ENABLED, true),
+  // Agrupa mensajes de texto partidos ("hola" / "quería preguntar" / …)
+  // durante unos segundos antes de procesarlos como una sola consulta.
+  whatsappTextDebounceMs: Math.max(0, Math.min(8000, num(process.env.WHATSAPP_TEXT_DEBOUNCE_MS, 2500))),
 
   // Preguntas tipo “¿cuándo sale X?”: primero web de Zentral y después
   // fuente externa sin claves privadas (Wikidata/MediaWiki) si aquí aún no hay fecha.

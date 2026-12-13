@@ -91,11 +91,17 @@ export function looksLikeReleaseQuestion(rawText='') {
 export function looksLikeBareMovieTitle(rawText='') {
   const raw = String(rawText || '').trim();
   if (!raw || raw.length > 90) return false;
+  // Una pregunta con ¿...? casi nunca es un título suelto: "¿caben todos en
+  // una sala?" o "¿puedo llevar la tarta?" se trataban como película.
+  if (/^¿/.test(raw)) return false;
   const t = normalizeText(raw).replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
   const tokens = t.split(/\s+/).filter(Boolean);
   if (!tokens.length || tokens.length > 7) return false;
   if (!tokens.some(token=>token.length >= 3 || /\d/.test(token))) return false;
-  if (/\b(?:que|cuando|cuanto|como|donde|hay|tienen|teneis|puedo|podemos|quiero|hola|buenas|gracias|si|no|vale|ayuda|menu|precio|precios|horario|horarios|cartelera|parking|cumpleanos|combo|combos|trailer|idioma|entrada|entradas|personal|cine)\b/.test(t)) return false;
+  if (/\b(?:que|cuando|cuanto|cuanta|cuantos|como|donde|hay|tienen|teneis|puedo|podemos|quiero|queria|preguntar|pregunta|duda|hola|buenas|gracias|si|no|vale|ayuda|menu|precio|precios|horario|horarios|cartelera|parking|cumpleanos|combo|combos|trailer|idioma|entrada|entradas|personal|cine|caben|cabe|todos|todas|sala|salas|bizcocho|tarta|pastel|globos|globo|pinata|decoracion|celiaca|celiaco|alergia|perro|piscina|gerente)\b/.test(t)) return false;
+  // Preguntas en inglés y fragmentos conversacionales tampoco son títulos.
+  if (/\b(?:what|when|where|how|much|many|do|does|did|you|your|have|has|the|is|are|can|could|tickets?|showing|showtimes?|subtitles?|english|last|today|tonight|please|thanks|hi|hello)\b/.test(t)) return false;
+  if (/\b(?:queria|quería|pregunto|preguntar|decir|decirme|saber|se puede|puede|pueden|dejan|deja|llevar|traer|meter|entrar|salir|reservar|comprar|cambiar|devolver)\b/.test(t)) return false;
   return /\?$/.test(raw) || tokens.length <= 4;
 }
 
