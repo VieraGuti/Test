@@ -23,6 +23,7 @@ import { handleTrailerVoiceState, restoreTrailerRooms } from './trailers.js';
 import { startWhatsAppServer, stopWhatsAppServer, attachWhatsAppDiscordClient, handleWhatsAppDiscordMessage, handleWhatsAppDiscordInteraction } from './whatsapp.js';
 import { startWhatsAppQuickTunnel, stopWhatsAppQuickTunnel } from './whatsapp-tunnel.js';
 import { safeMessageReply } from './discord-safe.js';
+import { formatKnowledgeGaps } from './gaps.js';
 
 validateConfig();
 await loadStore();
@@ -435,13 +436,16 @@ client.on('messageCreate', async message => {
     message.content === '!gaps' &&
     message.member.permissions.has(PermissionFlagsBits.ManageGuild)
   ) {
-    const gaps=(getStore().whatsapp?.knowledgeGaps||[]).slice(0,10);
-    if(!gaps.length) {
-      await safeMessageReply(message, '✅ No hay consultas sin respuesta registradas todavía.');
-    } else {
-      const lines=gaps.map((item,index)=>`${index+1}. **${item.count||1}×** [${item.kind||'unknown'}] ${String(item.sample||item.normalized||'').slice(0,120)}`);
-      await safeMessageReply(message, `🧠 **Knowledge Gaps agrupados**\n\n${lines.join('\n')}\n\nLas preguntas parecidas se agrupan para que veas qué respuesta oficial merece prioridad.`);
-    }
+    await safeMessageReply(message, formatKnowledgeGaps(getStore().whatsapp?.knowledgeGaps||[], 15));
+  }
+  if (
+    ['!gaps clear', '!gaps limpiar', '!gaps borrar'].includes(message.content.trim().toLowerCase()) &&
+    message.member.permissions.has(PermissionFlagsBits.ManageGuild)
+  ) {
+    const before=(getStore().whatsapp?.knowledgeGaps||[]);
+    const total=before.reduce((sum,item)=>sum+Number(item.count||1),0);
+    await mutate(state=>{ state.whatsapp ||= {}; state.whatsapp.knowledgeGaps=[]; });
+    await safeMessageReply(message, `🧹 **Knowledge Gaps limpiados**: ${total} consultas en ${before.length} grupos eliminadas. A partir de ahora solo se registrarán consultas nuevas sin resolver.`);
   }
   if (
     ['!cumples', '!cumpleaños', '!leads'].includes(message.content) &&

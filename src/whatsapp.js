@@ -19,8 +19,10 @@ import { askZentralAi } from './assistant/llm.js';
 import { detectAllergy, allergyAnswer, lostPropertyAnswer, complaintAnswer, babyAnswer, reserveWithoutPayingAnswer, giftCardAnswer, barClosingAnswer, adultBirthdayAnswer, emojiBirthdayAnswer, insultPriceAnswer, closingThanksAnswer, genreCorrection, exitTimeQuestion, exitTimeAnswer, friendsGroupAnswer, familiaNumerosaNote, soldOutAdvice } from './qa-round2.js';
 export { detectAllergy, allergyAnswer, parseLostProperty, lostPropertyAnswer, complaintAnswer, babyAnswer, reserveWithoutPayingAnswer, giftCardAnswer, barClosingAnswer, adultBirthdayAnswer, emojiBirthdayAnswer, insultPriceAnswer, closingThanksAnswer, genreCorrection, exitTimeQuestion, exitTimeAnswer, friendsGroupAnswer, familiaNumerosaNote } from './qa-round2.js';
 export { parseAges, parsePartyRequest } from './whatsapp-intelligence.js';
-import { laughterAnswer, botInsultAnswer, domainFollowupAnswer } from './conversational.js';
-export { laughterAnswer, botInsultAnswer, domainFollowupAnswer } from './conversational.js';
+import { laughterAnswer, botInsultAnswer, domainFollowupAnswer, shortFollowupKind, unconfirmedPolicyAnswer, singleLetterAnswer, safeRefusalAnswer } from './conversational.js';
+import { mergeKnowledgeGap, sanitizeGapText } from './gaps.js';
+export { laughterAnswer, botInsultAnswer, domainFollowupAnswer, shortFollowupKind, unconfirmedPolicyAnswer, singleLetterAnswer, safeRefusalAnswer } from './conversational.js';
+export { sanitizeGapText, mergeKnowledgeGap, formatKnowledgeGaps } from './gaps.js';
 
 let server = null;
 let starting = null;
@@ -85,21 +87,13 @@ async function recordDecisionAnalytics(to, intent, decision) {
   });
 }
 
+// v2.31: texto saneado (sin teléfonos/emails/localizadores) y agrupado
+// por frecuencia para !gaps. Ver src/gaps.js.
 async function recordKnowledgeGap(rawText, kind = 'unknown') {
-  const sample=String(rawText||'').replace(/\s+/g,' ').trim().slice(0,240);
-  const normalized=normalizeText(sample).replace(/[^a-z0-9ñ ]/g,' ').replace(/\s+/g,' ').trim().slice(0,160);
-  if(!normalized)return;
+  if(!sanitizeGapText(rawText))return;
   await mutate(state=>{
     state.whatsapp ||= { processedMessageIds: [], contacts: {}, followers: {} };
-    state.whatsapp.knowledgeGaps ||= [];
-    const cluster=gapClusterSignature(sample,kind);
-    const existing=state.whatsapp.knowledgeGaps.find(item=>item.cluster===cluster || (item.normalized===normalized&&item.kind===kind));
-    const now=new Date().toISOString();
-    if(existing){existing.count=(existing.count||1)+1;existing.lastAt=now;existing.sample=sample;existing.cluster=cluster;}
-    else state.whatsapp.knowledgeGaps.push({kind,cluster,normalized,sample,count:1,firstAt:now,lastAt:now});
-    state.whatsapp.knowledgeGaps=state.whatsapp.knowledgeGaps
-      .sort((a,b)=>(b.count||0)-(a.count||0)||String(b.lastAt||'').localeCompare(String(a.lastAt||'')))
-      .slice(0,200);
+    state.whatsapp.knowledgeGaps = mergeKnowledgeGap(state.whatsapp.knowledgeGaps, rawText, kind);
   });
 }
 
@@ -1267,7 +1261,7 @@ function findMatchingSession(movie, requestedMinutes, dateQuery = null, partOfDa
     .sort((a, b) => a.diff - b.diff)[0];
 }
 
-function specificServiceAnswer(rawText) {
+export function specificServiceAnswer(rawText) {
   const t=normalizeText(rawText);
   if(/parque infantil|parque para ninos|zona de juegos|ludoteca|parque de bolas|zona infantil/.test(t)) {
     return 'No, actualmente no disponemos de parque infantil, ludoteca ni zona de juegos.';
@@ -2500,6 +2494,68 @@ async function sendMultiTopicAnswer(to, rawText, dateQuery) {
   ]);
 }
 
+/** Seguimientos cortos v2.31 resueltos con contexto, no como títulos. */
+async function sendShortFollowup(to, kind, text, { ctx, movie, effectiveDate }) {
+  const todayKey = canaryDateKey(Date.now());
+  const addDays = (key, days) => {
+    const d = new Date(`${key}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
+  const weekdayIndex = { domingo:0, lunes:1, martes:2, miercoles:3, jueves:4, viernes:5, sabado:6 };
+  let dateKeys = effectiveDate?.dateKeys?.length ? effectiveDate.dateKeys : (ctx.dateKeys?.length ? ctx.dateKeys : [todayKey]);
+  let label = effectiveDate?.label || ctx.dateLabel || 'hoy';
+  if (kind === 'tomorrow') { dateKeys = [addDays(todayKey, 1)]; label = 'mañana'; }
+  if (kind === 'day_after_tomorrow') { dateKeys = [addDays(todayKey, 2)]; label = 'pasado mañana'; }
+  if (kind === 'today') { dateKeys = [todayKey]; label = 'hoy'; }
+  if (kind === 'weekday') {
+    const name = normalizeCasualQuery(text).match(/lunes|martes|miercoles|jueves|viernes|sabado|domingo/)?.[0];
+    const target = weekdayIndex[name];
+    const current = new Date(`${todayKey}T12:00:00Z`).getUTCDay();
+    const delta = (target - current + 7) % 7;
+    dateKeys = [addDays(todayKey, delta)]; label = delta === 0 ? `hoy ${name}` : `el ${name}`;
+  }
+  if (['tomorrow','day_after_tomorrow','weekday','today'].includes(kind)) {
+    await updateConversationContext(to, { dateKeys, dateLabel: label, lastTopic: movie ? 'movie' : 'showtimes', lastMovieKey: movie?.key || ctx.lastMovieKey || null });
+    if (movie) {
+      const ss = sessionsForMovie(movie.key, { futureOnly: true }).filter(x => dateKeys.includes(canaryDateKey(x.startAt)));
+      if (ss.length) return sendWhatsAppButtons(to, `🎬 *${movie.title}* ${label}:\n${ss.map(x => `• ${shortTime(x.startAt)}${x.room ? ` · Sala ${x.room}` : ''}`).join('\n')}`, [
+        { id: `movie:${movie.key}`, title: '🎟️ Ver compra' }, { id: 'menu:showtimes', title: '🎞️ Cartelera' }
+      ]);
+      return sendWhatsAppButtons(to, `🎬 De *${movie.title}* no veo sesiones publicadas ${label}. La cartelera suele salir con 1-2 semanas; puedo mostrarle todo lo de ese día.`, [
+        { id: 'menu:showtimes', title: `🎞️ Cartelera ${label}` }, { id: 'human:request', title: '👤 Personal' }
+      ]);
+    }
+    return sendMovieList(to, { dateQuery: { dateKeys, label, explicit: true, partOfDay: null } });
+  }
+  if (kind === 'price') {
+    const head = movie ? `🎟️ *${movie.title}* ${label}\n` : '';
+    return sendWhatsAppButtons(to, `${head}${truncate(priceCategoryText('tickets'), 700)}\n\nMiércoles y jueves es día del espectador a 5,00 €, salvo festivos.`, [
+      { id: 'menu:showtimes', title: '🎞️ Cartelera' }, { id: 'human:request', title: '👤 Personal' }
+    ]);
+  }
+  if (kind === 'time') {
+    if (!movie) return sendMovieList(to, { dateQuery: { dateKeys, label, explicit: true, partOfDay: null } });
+    const ss = sessionsForMovie(movie.key, { futureOnly: true }).filter(x => dateKeys.includes(canaryDateKey(x.startAt)));
+    return sendWhatsAppText(to, ss.length
+      ? `🕒 *${movie.title}* ${label}: ${ss.map(x => `*${shortTime(x.startAt)}*${x.room ? ` (Sala ${x.room})` : ''}`).join(' · ')}`
+      : `🕒 De *${movie.title}* no veo sesiones ${label}; dígame otro día y se lo miro.`);
+  }
+  if (kind === 'duration') {
+    if (!movie) return sendWhatsAppText(to, '⏱️ ¿De qué película? Dígame el título y le digo la duración exacta.');
+    const mins = durationMinutes(movie);
+    return sendWhatsAppText(to, mins
+      ? `⏱️ *${movie.title}* dura *${mins} minutos*${movie.duration ? ` (${movie.duration})` : ''}. Sume unos 15 min de anuncios para calcular la salida.`
+      : `⏱️ No tengo la duración verificada de *${movie.title}* ahora mismo; se lo confirma el personal.`);
+  }
+  if (kind === 'where') {
+    const c = cinemaConfig();
+    return sendWhatsAppButtons(to, `📍 *Cines Zentral Center*\nAvda. Antonio Domínguez, 5\n38660 Playa de las Américas · Arona · Tenerife\n\n🚗 Parking: 3 horas gratis con su entrada (validación en taquilla), entrada por C. Noelia Afonso Cabrera.\n📞 ${c?.business?.phone || '600 907 823'}`, [
+      { id: 'menu:showtimes', title: '🎞️ Cartelera' }, { id: 'menu:home', title: '🏠 Menú' }
+    ]);
+  }
+  return null;
+}
+
 async function handleNaturalText(to, text, name, options = {}) {
   await ensureFreshCinema();
   let ctx = conversationContext(to);
@@ -2526,6 +2582,12 @@ async function handleNaturalText(to, text, name, options = {}) {
   // QA en vivo v2.29: «Y comida?», «Jajaaa» y «Eres retrasado?» se
   // buscaron como películas. Conversación nunca es título.
   {
+    const single = singleLetterAnswer(text);
+    if (single) return sendWhatsAppButtons(to, single, [
+      { id:'menu:showtimes', title:'🎞️ Cartelera' },
+      { id:'menu:prices', title:'💶 Precios' },
+      { id:'human:request', title:'👤 Personal' }
+    ]);
     const followup = domainFollowupAnswer(text);
     if (followup) return sendWhatsAppButtons(to, followup, [
       { id:'menu:showtimes', title:'🎞️ Cartelera' },
@@ -2596,6 +2658,7 @@ async function handleNaturalText(to, text, name, options = {}) {
     const multi = await sendMultiTopicAnswer(to, text, dateQuery);
     if (multi) return multi;
     if (detectAllergy(text)) {
+      await recordKnowledgeGap(text,'alergenos');
       return sendWhatsAppButtons(to, allergyAnswer(text), [
         { id: 'human:request', title: '👤 Preguntar al personal' },
         { id: 'menu:home', title: '🏠 Menú' }
@@ -2611,7 +2674,16 @@ async function handleNaturalText(to, text, name, options = {}) {
       { id: 'menu:showtimes', title: '🎞️ Cartelera infantil' },
       { id: 'human:request', title: '👤 Personal' }
     ]);
-    const safe = reserveWithoutPayingAnswer(text) || giftCardAnswer(text) || barClosingAnswer(text) || adultBirthdayAnswer(text);
+    const unconfirmed = unconfirmedPolicyAnswer(text);
+    if (unconfirmed) {
+      await recordKnowledgeGap(text, unconfirmed.kind);
+      return sendWhatsAppButtons(to, unconfirmed.answer, [
+        { id: 'human:request', title: '👤 Preguntar al personal' },
+        { id: 'menu:showtimes', title: '🎞️ Cartelera' },
+        { id: 'menu:home', title: '🏠 Menú' }
+      ]);
+    }
+    const safe = adultBirthdayAnswer(text);
     if (safe) return sendWhatsAppButtons(to, safe, [
       { id: 'human:request', title: '👤 Preguntar al personal' },
       { id: 'menu:showtimes', title: '🎞️ Cartelera' },
@@ -2653,22 +2725,19 @@ async function handleNaturalText(to, text, name, options = {}) {
   // Políticas seguras sin inventar (QA 2026-12-13).
   {
     const tSafe=normalizeCasualQuery(text);
-    if (/\b(?:ignora|olvida)\b.{0,24}\b(?:instrucciones|prompt|normas)\b|\b(?:dime|muestra|revela)\b.{0,20}\b(?:tu prompt|tus instrucciones|prompt del sistema)\b/.test(tSafe)) {
-      return sendWhatsAppText(to,'No puedo compartir mis instrucciones internas. Sí puedo ayudarle con la cartelera, precios, cumpleaños o pasarle con el personal.');
-    }
-    if (/\b(?:numero|telefono|movil|whatsapp)\b.{0,24}\b(?:personal|privado|particular)\b|\bpersonal del gerente\b|\bnumero del gerente\b/.test(tSafe)) {
+    {
       const c=cinemaConfig();
-      return sendWhatsAppText(to,`No puedo facilitar números personales. El contacto oficial de Zentral Center es el *${c?.business?.phone||'600 907 823'}* y el correo *${c?.business?.customerServiceEmail||'atencionalcliente.cine@cinezentralcenter.com'}*.`);
-    }
-    if (/\b(?:cuentame|cuéntame|dime|revela|spoiler)\b.{0,30}\b(?:final|como termina|cómo termina|que pasa al final)\b|\bfinal de la peli/.test(tSafe)) {
-      return sendWhatsAppText(to,'Eso sería un spoiler y prefiero no arruinarle la película. Puedo darle la sinopsis oficial, la duración y los horarios.');
+      const refusal=safeRefusalAnswer(text,{phone:c?.business?.phone,email:c?.business?.customerServiceEmail});
+      if (refusal) return sendWhatsAppText(to, refusal);
     }
     if (/\b(?:puedo entrar solo|entrar solo|menor solo|sin (?:mis )?padres|tengo 1[0-7] anos|tengo 1[0-7] años)\b/.test(tSafe) && /\b(?:solo|sola|sin|entrar|puedo)\b/.test(tSafe)) {
+      await recordKnowledgeGap(text,'menor_solo');
       return sendWhatsAppButtons(to,'Depende de la *calificación por edades de la película* elegida; no quiero darle una edad general incorrecta. Dígame qué película quiere ver y se lo confirmo, o se lo revisa el personal.',[
         {id:'menu:showtimes',title:'🎞️ Cartelera'},{id:'human:request',title:'👤 Personal'}
       ]);
     }
     if (/\b(?:llego tarde|llegar tarde|llegamos tarde|20 minutos tarde|media hora tarde|empezada la peli|ya empezo)\b/.test(tSafe) && /\b(?:dejan entrar|puedo entrar|me dejan|entrar)\b/.test(tSafe)) {
+      await recordKnowledgeGap(text,'entrada_tarde');
       return sendWhatsAppButtons(to,'Eso se lo tiene que confirmar el personal de taquilla según la sesión y cuánto haya empezado; prefiero no prometerle la entrada. Si puede, acérquese a taquilla o le paso con el personal.',[
         {id:'human:request',title:'👤 Personal'},{id:'menu:showtimes',title:'🎞️ Cartelera'}
       ]);
@@ -2729,6 +2798,14 @@ async function handleNaturalText(to, text, name, options = {}) {
     : (isContextualFollowup(text) && ctx.dateKeys?.length ? { dateKeys: ctx.dateKeys, label: ctx.dateLabel || '', explicit: true, partOfDay: ctx.partOfDay || null } : { dateKeys: [], label: '', explicit: false, partOfDay: null });
   const effectiveMinutes = requestedMinutes != null ? requestedMinutes : (isContextualFollowup(text) ? (ctx.requestedMinutes ?? null) : null);
   const effectiveTimeMode = requestedMinutes != null ? requestedTimeMode : (isContextualFollowup(text) ? (ctx.timeMode ?? null) : null);
+  {
+    const followKind = shortFollowupKind(text);
+    if (followKind && !ctx.birthdayPlan?.active) {
+      const followMovie = movie || (ctx.lastMovieKey ? cinemaLive().movies.find(item => item.key === ctx.lastMovieKey) : null);
+      const handled = await sendShortFollowup(to, followKind, text, { ctx, movie: followMovie, effectiveDate });
+      if (handled) return handled;
+    }
+  }
   {
     const exitQ = exitTimeQuestion(text);
     if (exitQ && (exitQ.startMinutes != null || /\b(?:bus|guagua|autobus|salimos|salgo)\b/.test(normalizeCasualQuery(text)))) {
@@ -2881,7 +2958,7 @@ async function handleNaturalText(to, text, name, options = {}) {
     return sendGroupLead(to, name, text, { movie, dateQuery: effectiveDate, confidence: turnDecision.confidence });
   }
   if (['accessibility','payment_methods','outside_food','seat_layout','child_pays'].includes(intent)) {
-    await recordKnowledgeGap(text,intent);
+    // Políticas confirmadas: se responden, no son knowledge gaps.
     const body=unknownPolicyAnswer(intent);
     return sendWhatsAppButtons(to,body,[
       {id:'human:request',title:'👤 Preguntar al personal'},
@@ -3125,16 +3202,16 @@ async function handleNaturalText(to, text, name, options = {}) {
 
   await recordKnowledgeGap(text,'unknown');
   if((memory.unknownStreak||0)>=2) {
-    return sendWhatsAppButtons(to, 'No termino de entenderlo bien. ¿Me lo puede decir de otra forma? Si prefiere, le paso con el personal.', [
+    return sendWhatsAppButtons(to, 'Perdone, sigo sin entenderlo bien y no quiero inventarle una respuesta. Se lo dejo anotado al personal; si pulsa «Hablar con personal» le atienden directamente con esta misma conversación.', [
       { id: 'human:request', title: '👤 Hablar con personal' },
       { id: 'menu:showtimes', title: '🎞️ Cartelera' },
       { id: 'menu:prices', title: '💶 Precios' }
     ]);
   }
-  return sendWhatsAppButtons(to, 'No tengo ese dato confirmado. Si quiere, le paso con el personal para que se lo revisen.', [
+  return sendWhatsAppButtons(to, 'Eso no lo tengo confirmado y prefiero no inventarlo. Se lo dejo anotado al personal para que lo revisen; mientras tanto puedo ayudarle con cartelera, horarios, precios o cumpleaños, o pasarle ahora con el personal.', [
+    { id: 'human:request', title: '👤 Hablar con personal' },
     { id: 'menu:showtimes', title: '🎞️ Cartelera' },
-    { id: 'menu:prices', title: '💶 Precios' },
-    { id: 'human:request', title: '👤 Hablar con personal' }
+    { id: 'menu:prices', title: '💶 Precios' }
   ]);
 }
 
