@@ -1,8 +1,8 @@
 {
   "name": "zentral-community-bot",
-  "version": "2.31.0",
+  "version": "2.32.0",
   "private": true,
-  "description": "Zentral community bot V2.31 - gaps saneados, seguimientos cortos con contexto y políticas sin confirmar derivadas con texto útil",
+  "description": "Zentral community bot V2.32 - IA real con failover de proveedores, políticas cerradas y respaldo determinista",
   "type": "module",
   "main": "index.js",
   "scripts": {

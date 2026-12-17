@@ -132,6 +132,10 @@ export const config = {
   zentralAiTimeoutMs: Math.max(2000, num(process.env.ZENTRAL_AI_TIMEOUT_MS, 12000)),
   zentralAiMaxPerContactHour: Math.max(1, num(process.env.ZENTRAL_AI_MAX_PER_CONTACT_HOUR, 10)),
   zentralAiMaxPerDay: Math.max(1, num(process.env.ZENTRAL_AI_MAX_PER_DAY, 300)),
+  // V2.32 failover: claves por proveedor ZENTRAL_AI_<PROVEEDOR>_<n> en el
+  // .env del servidor (ver src/assistant/llm.js). Este objeto solo existe
+  // para inyectar claves falsas en tests; en producción se lee process.env.
+  zentralAiProviderKeys: {},
 };
 
 export function validateConfig() {
