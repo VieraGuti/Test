@@ -18,14 +18,15 @@ import { truncate } from '../utils.js';
 // La clave es del cine y vive en su .env. Compatible con APIs estilo
 // OpenAI: OpenAI, Groq, OpenRouter, DeepSeek u Ollama local.
 //
-// V2.32 — IA real con failover (mismo patrón que ChachoBot): cadena de
+// V2.33 — IA real con failover (mismo patrón que ChachoBot): cadena de
 // proveedores autorizados por Angel; si uno se agota, da 429/error o no
 // responde a tiempo, se prueba el siguiente con EXACTAMENTE el mismo
 // prompt, historial y lógica. La lógica (políticas, estado, guard) vive
 // en nuestro código; el proveedor solo pone el cerebro. Si caen todos,
 // devuelve null y el motor determinista v2.31 responde como respaldo:
 // nunca silencio. Las claves viven solo en el .env del servidor
-// (ZENTRAL_AI_<PROVEEDOR>_<n>), nunca en el repo.
+// (ZENTRAL_AI_<PROVEEDOR>_<n>; cada variable admite una clave o varias
+// separadas por comas/espacios), nunca en el repo.
 
 const contactHits = new Map(); // to -> [timestamps]
 let dayKey = '';
@@ -47,9 +48,15 @@ export const ZENTRAL_AI_PROVIDERS = [
   { name: 'huggingface', url: 'https://router.huggingface.co/v1/chat/completions', model: 'meta-llama/Llama-3.3-70B-Instruct', keys: ['ZENTRAL_AI_HUGGINGFACE_1'] }
 ];
 
-function providerKey(envName) {
+function providerKeys(envName) {
   const injected = config.zentralAiProviderKeys?.[envName];
-  return String(injected || process.env[envName] || '').trim();
+  const raw = injected ?? process.env[envName] ?? '';
+  // Una variable puede traer una clave o varias separadas por comas,
+  // espacios o saltos de línea. Se limpia cada clave y se conserva el orden.
+  return String(raw)
+    .split(/[\s,;]+/)
+    .map(key => key.trim().replace(/^['"]|['"]$/g, ''))
+    .filter(Boolean);
 }
 
 // Intentos en orden: primero la clave única legacy si el cine la puso,
@@ -59,10 +66,15 @@ export function zentralAiAttempts() {
   if (config.zentralAiApiKey && config.zentralAiModel) {
     attempts.push({ name: 'legacy', url: `${config.zentralAiBaseUrl}/chat/completions`, model: config.zentralAiModel, key: config.zentralAiApiKey });
   }
+  const seenProviderKeys = new Set();
   for (const provider of ZENTRAL_AI_PROVIDERS) {
     for (const envName of provider.keys) {
-      const key = providerKey(envName);
-      if (key) attempts.push({ name: provider.name, url: provider.url, model: provider.model, key });
+      for (const key of providerKeys(envName)) {
+        const dedupeKey = `${provider.name}\0${key}`;
+        if (seenProviderKeys.has(dedupeKey)) continue;
+        seenProviderKeys.add(dedupeKey);
+        attempts.push({ name: provider.name, url: provider.url, model: provider.model, key });
+      }
     }
   }
   return attempts;
@@ -196,21 +208,25 @@ export async function askZentralAi({ to = '', text = '', history = [], fetchImpl
       });
       if (!response.ok) {
         // 429/402/403/5xx: proveedor agotado o caído, siguiente.
-        console.warn(`[ZENTRAL AI] ${attempt.name} HTTP ${response.status}, probando siguiente proveedor`);
+        console.warn(`[ZENTRAL AI] proveedor=${attempt.name} fallo, siguiente`);
         continue;
       }
       const data = await response.json().catch(() => null);
       const answer = String(data?.choices?.[0]?.message?.content || '').trim();
-      if (!answer) continue;
+      if (!answer) {
+        console.warn(`[ZENTRAL AI] proveedor=${attempt.name} fallo, siguiente`);
+        continue;
+      }
       const clean = truncate(answer, 950);
       const guard = validateCinemaResponse(clean, cinemaConfig());
       if (!guard.ok) {
-        console.warn(`[ZENTRAL AI] ${attempt.name} bloqueado por response-guard:`, guard.violations);
+        console.warn(`[ZENTRAL AI] proveedor=${attempt.name} fallo, siguiente`);
         continue;
       }
+      console.log(`[ZENTRAL AI] proveedor=${attempt.name} ok`);
       return clean;
     } catch (error) {
-      console.warn(`[ZENTRAL AI] ${attempt.name} falló (${error?.name || 'error'}), probando siguiente proveedor`);
+      console.warn(`[ZENTRAL AI] proveedor=${attempt.name} fallo, siguiente`);
       continue;
     }
   }
